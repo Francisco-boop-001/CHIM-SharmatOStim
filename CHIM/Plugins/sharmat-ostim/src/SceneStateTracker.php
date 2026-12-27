@@ -1,0 +1,338 @@
+<?php
+
+/**
+ * Tracks active OStim Standalone scenes and orgasm-turn cooldowns in saveStore().
+ *
+ * Matching works by both CHIM character_id and lowercased actor display name so scene
+ * state stays consistent even when raw game.event.received payloads omit character_id.
+ */
+declare(strict_types=1);
+
+namespace SharmatOStim;
+
+use Chim\Managers\PluginManager\Api\PluginContext;
+use Throwable;
+
+final class SceneStateTracker
+{
+    public const ACTIVE_SCENES_KEY = 'active_scenes';
+    public const ORGASM_TIMESTAMPS_KEY = 'orgasm_turn_timestamps';
+
+    /** @var array<string, array<string, mixed>> Fallback in-memory mirror when no save is loaded in tests. */
+    private array $memoryScenes = [];
+
+    /** @var array<string, int> Fallback in-memory orgasm timestamps when no save is loaded in tests. */
+    private array $memoryOrgasmTimes = [];
+
+    /**
+     * Records or refreshes an active OStim thread when scene_started arrives.
+     *
+     * @param array<string, mixed> $event Raw game event decoded from JSON.
+     */
+    public function recordSceneStarted(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
+        [$ids, $names] = self::extractParticipants($event, $payload);
+
+        $scenes = $this->readScenes($context);
+        $scenes[$threadKey] = [
+            'thread_id' => (int) ($payload['thread_id'] ?? 0),
+            'actor_ids' => $ids,
+            'actor_names' => $names,
+            'scene_id' => self::cleanString($payload['scene_id'] ?? '', 128),
+            'scene_name' => self::cleanString($payload['scene_name'] ?? '', 128),
+            'tags' => self::cleanString($payload['act_summary'] ?? ($payload['tags'] ?? ''), 200),
+            'mouth_busy_names' => self::extractLowerList($payload['mouth_busy_names'] ?? []),
+            'updated_at' => $nowUnix > 0 ? $nowUnix : time(),
+        ];
+        $this->writeScenes($context, $scenes);
+    }
+
+    /**
+     * Updates an active OStim thread when scene_changed arrives.
+     *
+     * @param array<string, mixed> $event Raw game event decoded from JSON.
+     */
+    public function recordSceneChanged(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
+        [$ids, $names] = self::extractParticipants($event, $payload);
+
+        $scenes = $this->readScenes($context);
+        $existing = $scenes[$threadKey] ?? [
+            'thread_id' => (int) ($payload['thread_id'] ?? 0),
+            'actor_ids' => [],
+            'actor_names' => [],
+            'scene_id' => '',
+            'scene_name' => '',
+            'tags' => '',
+            'mouth_busy_names' => [],
+            'updated_at' => 0,
+        ];
+
+        if ($ids !== []) {
+            $existing['actor_ids'] = $ids;
+        }
+        if ($names !== []) {
+            $existing['actor_names'] = $names;
+        }
+        if (isset($payload['scene_id']) && is_string($payload['scene_id'])) {
+            $existing['scene_id'] = self::cleanString($payload['scene_id'], 128);
+        }
+        if (isset($payload['scene_name']) && is_string($payload['scene_name'])) {
+            $existing['scene_name'] = self::cleanString($payload['scene_name'], 128);
+        }
+        if (isset($payload['tags']) && is_string($payload['tags'])) {
+            $existing['tags'] = self::cleanString($payload['tags'], 200);
+        }
+        if (array_key_exists('mouth_busy_names', $payload)) {
+            $existing['mouth_busy_names'] = self::extractLowerList($payload['mouth_busy_names']);
+        }
+        $existing['updated_at'] = $nowUnix > 0 ? $nowUnix : time();
+
+        $scenes[$threadKey] = $existing;
+        $this->writeScenes($context, $scenes);
+    }
+
+    /**
+     * Removes an OStim thread when scene_ended arrives.
+     *
+     * @param array<string, mixed> $event Raw game event decoded from JSON.
+     */
+    public function recordSceneEnded(PluginContext $context, array $event): void
+    {
+        $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
+
+        $scenes = $this->readScenes($context);
+        unset($scenes[$threadKey]);
+        $this->writeScenes($context, $scenes);
+    }
+
+    /**
+     * Clears all tracked active scenes and orgasm cooldowns (save.loaded / playthrough.started).
+     */
+    public function clearAll(PluginContext $context): void
+    {
+        $this->memoryScenes = [];
+        $this->memoryOrgasmTimes = [];
+        try {
+            $context->saveStore()->set(self::ACTIVE_SCENES_KEY, []);
+            $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, []);
+        } catch (Throwable) {
+            // No active save yet.
+        }
+    }
+
+    /**
+     * Returns the active scene record containing the given actor, or null when not in a scene.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findSceneForActor(PluginContext $context, ?int $characterId, ?string $actorName): ?array
+    {
+        $scenes = $this->readScenes($context);
+        $needleName = $actorName !== null ? strtolower(trim($actorName)) : '';
+
+        foreach ($scenes as $scene) {
+            if (!is_array($scene)) {
+                continue;
+            }
+            if ($characterId !== null && $characterId > 0) {
+                $ids = is_array($scene['actor_ids'] ?? null) ? $scene['actor_ids'] : [];
+                if (in_array($characterId, $ids, true)) {
+                    return $scene;
+                }
+            }
+            if ($needleName !== '') {
+                $names = is_array($scene['actor_names'] ?? null) ? $scene['actor_names'] : [];
+                if (in_array($needleName, $names, true)) {
+                    return $scene;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Convenience check for whether an actor is currently in any tracked OStim scene.
+     */
+    public function isActorInScene(PluginContext $context, ?int $characterId, ?string $actorName): bool
+    {
+        return $this->findSceneForActor($context, $characterId, $actorName) !== null;
+    }
+
+    /**
+     * Returns true when an orgasm dialogue turn is off cooldown for the given actor.
+     */
+    public function canTriggerOrgasmTurn(PluginContext $context, int $characterId, int $cooldownSeconds, int $nowUnix = 0): bool
+    {
+        if ($cooldownSeconds <= 0) {
+            return true;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->readOrgasmTimes($context);
+        $last = $times[(string) $characterId] ?? 0;
+        return ($now - $last) >= $cooldownSeconds;
+    }
+
+    /**
+     * Records that an orgasm dialogue turn was just accepted for the given actor.
+     */
+    public function markOrgasmTurn(PluginContext $context, int $characterId, int $nowUnix = 0): void
+    {
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->readOrgasmTimes($context);
+        $times[(string) $characterId] = $now;
+        $this->writeOrgasmTimes($context, $times);
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     * @param array<string, mixed> $payload
+     * @return array{0: list<int>, 1: list<string>}
+     */
+    private static function extractParticipants(array $event, array $payload): array
+    {
+        $ids = [];
+        $names = [];
+
+        $present = is_array($event['characters_present'] ?? null) ? $event['characters_present'] : [];
+        foreach ($present as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            if (is_int($entry['character_id'] ?? null) && $entry['character_id'] > 0) {
+                $id = $entry['character_id'];
+                if (!in_array($id, $ids, true)) {
+                    $ids[] = $id;
+                }
+            }
+            if (is_string($entry['name'] ?? null)) {
+                $lower = strtolower(trim($entry['name']));
+                if ($lower !== '' && !in_array($lower, $names, true)) {
+                    $names[] = $lower;
+                }
+            }
+        }
+
+        if (is_array($payload['participants'] ?? null)) {
+            foreach ($payload['participants'] as $p) {
+                if (is_string($p)) {
+                    $lower = strtolower(trim($p));
+                    if ($lower !== '' && !in_array($lower, $names, true)) {
+                        $names[] = $lower;
+                    }
+                }
+            }
+        } elseif (is_string($payload['participants'] ?? null) && trim($payload['participants']) !== '') {
+            foreach (explode(',', $payload['participants']) as $part) {
+                $lower = strtolower(trim($part));
+                if ($lower !== '' && !in_array($lower, $names, true)) {
+                    $names[] = $lower;
+                }
+            }
+        }
+
+        return [$ids, $names];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function extractLowerList(mixed $raw): array
+    {
+        $out = [];
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                if (is_string($item)) {
+                    $lower = strtolower(trim($item));
+                    if ($lower !== '' && !in_array($lower, $out, true)) {
+                        $out[] = $lower;
+                    }
+                }
+            }
+        } elseif (is_string($raw) && trim($raw) !== '') {
+            foreach (explode(',', $raw) as $part) {
+                $lower = strtolower(trim($part));
+                if ($lower !== '' && !in_array($lower, $out, true)) {
+                    $out[] = $lower;
+                }
+            }
+        }
+        return $out;
+    }
+
+    private static function cleanString(mixed $value, int $maxBytes): string
+    {
+        if (!is_string($value)) {
+            return '';
+        }
+        $trimmed = trim($value);
+        return strlen($trimmed) <= $maxBytes ? $trimmed : mb_strcut($trimmed, 0, $maxBytes, 'UTF-8');
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function readScenes(PluginContext $context): array
+    {
+        try {
+            $value = $context->saveStore()->get(self::ACTIVE_SCENES_KEY, []);
+            return is_array($value) ? $value : [];
+        } catch (Throwable) {
+            return $this->memoryScenes;
+        }
+    }
+
+    /**
+     * @param array<string, array<string, mixed>> $scenes
+     */
+    private function writeScenes(PluginContext $context, array $scenes): void
+    {
+        $this->memoryScenes = $scenes;
+        try {
+            $context->saveStore()->set(self::ACTIVE_SCENES_KEY, $scenes);
+        } catch (Throwable) {
+            // No active save yet.
+        }
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function readOrgasmTimes(PluginContext $context): array
+    {
+        try {
+            $value = $context->saveStore()->get(self::ORGASM_TIMESTAMPS_KEY, []);
+            if (!is_array($value)) {
+                return [];
+            }
+            $out = [];
+            foreach ($value as $k => $v) {
+                if (is_numeric($v)) {
+                    $out[(string) $k] = (int) $v;
+                }
+            }
+            return $out;
+        } catch (Throwable) {
+            return $this->memoryOrgasmTimes;
+        }
+    }
+
+    /**
+     * @param array<string, int> $times
+     */
+    private function writeOrgasmTimes(PluginContext $context, array $times): void
+    {
+        $this->memoryOrgasmTimes = $times;
+        try {
+            $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, $times);
+        } catch (Throwable) {
+            // No active save yet.
+        }
+    }
+}

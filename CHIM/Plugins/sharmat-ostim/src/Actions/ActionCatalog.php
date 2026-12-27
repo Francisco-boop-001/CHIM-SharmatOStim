@@ -1,0 +1,170 @@
+<?php
+
+/**
+ * Declares all 14 v0.1.0 actions for sharmat-ostim.
+ */
+declare(strict_types=1);
+
+namespace SharmatOStim\Actions;
+
+use Chim\Managers\PluginManager\Api\ActionArgument;
+use Chim\Managers\PluginManager\Api\PluginContext;
+use SharmatOStim\SceneStateTracker;
+use SharmatOStim\SentimentGate;
+
+final class ActionCatalog
+{
+    /** @var list<string> Actions hidden while the NPC is already in an active OStim scene. */
+    public const IN_SCENE_HIDDEN = [
+        'StartSex',
+        'StartThreesome',
+        'StartBlowJob',
+        'StartAnalSex',
+        'StartHandjob',
+        'StartTitfuck',
+        'StartMassage',
+        'Kiss',
+        'Hug',
+        'HoldHands',
+        'RemoveClothes',
+        'PutOnClothes',
+        'RefuseSex',
+    ];
+
+    /** @var list<string> Actions hidden when the NPC is NOT in an active OStim scene. */
+    public const OUT_OF_SCENE_HIDDEN = [
+        'StopScene',
+    ];
+
+    /**
+     * Builds the full list of 14 v0.1.0 ActionProvider instances.
+     *
+     * @return list<SharmatAction>
+     */
+    public static function all(
+        PluginContext $context,
+        SentimentGate $sentimentGate,
+        SceneStateTracker $sceneTracker,
+    ): array {
+        $optTarget = ActionArgument::string('target', false, 'Name of the partner to interact with (defaults to the player).');
+        $reqTarget = ActionArgument::string('target', true, 'Name of the first partner (or player).');
+        $reqSecondTarget = ActionArgument::string('second_target', true, 'Name of the second nearby partner to include.', 80);
+        $optSceneTag = ActionArgument::string('scene_tag', false, 'Optional OStim position or tag hint (e.g. vaginal, missionary, doggy).', 64);
+        $optReason = ActionArgument::string('reason', false, 'Short in-character reason for refusing intimacy.', 120);
+
+        return [
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartSex', 'vaginal',
+                'Initiate consensual intimacy / sex in OStim with the player or a nearby partner.',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartThreesome', 'threesome',
+                'Initiate a consensual threesome scene in OStim with two nearby partners (player and/or NPCs).',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$reqTarget, $reqSecondTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartBlowJob', 'oral',
+                'Initiate an oral sex / blowjob scene in OStim with the player or a nearby partner.',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartAnalSex', 'anal',
+                'Initiate an anal sex scene in OStim with a deeply trusted partner.',
+                SentimentGate::CATEGORY_SEXUAL_ANAL,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartHandjob', 'handjob',
+                'Initiate a handjob scene in OStim with the player or a nearby partner.',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartTitfuck', 'boobjob',
+                'Initiate a boobjob / titfuck scene in OStim with the player or a nearby partner.',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StartMassage', 'massage',
+                'Initiate a sensual non-penetrative massage scene in OStim.',
+                SentimentGate::CATEGORY_AFFECTION_DEEP,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'Kiss', 'kiss',
+                'Share a brief standing kiss with the player or a nearby partner.',
+                SentimentGate::CATEGORY_AFFECTION_DEEP,
+                [$optTarget],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'Hug', 'hug',
+                'Share a warm standing hug with the player or a nearby partner.',
+                SentimentGate::CATEGORY_AFFECTION_LIGHT,
+                [$optTarget],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'HoldHands', 'holdhands',
+                'Hold hands affectionately with the player or a nearby partner.',
+                SentimentGate::CATEGORY_AFFECTION_LIGHT,
+                [$optTarget],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'RemoveClothes', 'undress',
+                'Remove worn clothing (safely tracked so it can be put back on later).',
+                SentimentGate::CATEGORY_SEXUAL,
+                [],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'PutOnClothes', 'redress',
+                'Put back on clothing that was previously removed.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'StopScene', 'stop',
+                'End the active OStim scene you are currently participating in.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'RefuseSex', 'refuse',
+                'Decline an intimate or sexual advance in character without starting a scene.',
+                SentimentGate::CATEGORY_REFUSE,
+                [$optReason],
+                isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+            ),
+        ];
+    }
+}

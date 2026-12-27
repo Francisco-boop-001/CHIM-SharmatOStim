@@ -1,0 +1,331 @@
+{
+    "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
+    "id": "sharmat-ostim",
+    "name": "ShARMAT OStim Bridge",
+    "version": "0.1.0",
+    "description": "Tier 2 CHIM 4 Plugin API 1.0.0 bridge for OStim Standalone intimacy and affection actions with sentiment gating, scene locks, and lifecycle context events.",
+    "authors": [
+        {
+            "name": "Francisco-boop-001"
+        }
+    ],
+    "license": "MIT",
+    "homepage": "https://github.com/Francisco-boop-001/CHIM-SharmatOStim",
+    "api": "^1.0.0",
+    "requires": {
+        "game_files": [
+            "OStim.esp"
+        ],
+        "game_api_level": 1
+    },
+    "entry": "SharmatOStim\\SharmatOStimPlugin",
+    "autoload": {
+        "psr-4": {
+            "SharmatOStim\\": "src/"
+        }
+    },
+    "load_script": "CHIM_SharmatOStim",
+    "hooks": [
+        "dialogue.context.sections",
+        "plugin.action.completed",
+        "plugin.turn.requested",
+        "game.event.received",
+        "save.loaded",
+        "playthrough.started"
+    ],
+    "settings": {
+        "enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable ShARMAT OStim Bridge",
+            "group": "General"
+        },
+        "require_player_confirmation": {
+            "type": "boolean",
+            "default": false,
+            "label": "Require Player Confirmation",
+            "group": "General"
+        },
+        "enable_orgasm_turns": {
+            "type": "boolean",
+            "default": true,
+            "label": "Allow Orgasm Dialogue Turns",
+            "group": "Scene Events"
+        },
+        "orgasm_turn_cooldown_seconds": {
+            "type": "integer",
+            "default": 20,
+            "min": 0,
+            "max": 300,
+            "label": "Orgasm Turn Cooldown Seconds",
+            "group": "Scene Events"
+        },
+        "use_sentiments": {
+            "type": "boolean",
+            "default": true,
+            "label": "Gate Actions By Sentiments",
+            "group": "Sentiment Thresholds"
+        },
+        "allow_when_no_sentiment": {
+            "type": "boolean",
+            "default": false,
+            "label": "Allow Intimacy Without Sentiment Data",
+            "group": "Sentiment Thresholds"
+        },
+        "min_affection_hug": {
+            "type": "integer",
+            "default": 15,
+            "min": 0,
+            "max": 100,
+            "label": "Minimum Affection For Hug",
+            "group": "Sentiment Thresholds"
+        },
+        "min_affection_kiss": {
+            "type": "integer",
+            "default": 35,
+            "min": 0,
+            "max": 100,
+            "label": "Minimum Affection For Kiss",
+            "group": "Sentiment Thresholds"
+        },
+        "min_desire_sex": {
+            "type": "integer",
+            "default": 45,
+            "min": 0,
+            "max": 100,
+            "label": "Minimum Desire For Sex",
+            "group": "Sentiment Thresholds"
+        },
+        "min_trust_anal": {
+            "type": "integer",
+            "default": 55,
+            "min": 0,
+            "max": 100,
+            "label": "Minimum Trust For Anal Sex",
+            "group": "Sentiment Thresholds"
+        },
+        "max_negative_block": {
+            "type": "integer",
+            "default": 60,
+            "min": 0,
+            "max": 100,
+            "label": "Maximum Negative Sentiment Before Refusal",
+            "group": "Sentiment Thresholds"
+        }
+    },
+    "actions": {
+        "StartSex": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StartThreesome": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StartBlowJob": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StartAnalSex": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StartHandjob": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StartTitfuck": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StartMassage": {
+            "cooldown_seconds": 15,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "Kiss": {
+            "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "Hug": {
+            "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "HoldHands": {
+            "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "RemoveClothes": {
+            "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "PutOnClothes": {
+            "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "StopScene": {
+            "cooldown_seconds": 5,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "RefuseSex": {
+            "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none"
+        }
+    },
+    "event_types": {
+        "scene_started": {
+            "description": "An OStim Standalone scene started with the listed participants.",
+            "fields": {
+                "thread_id": {
+                    "type": "integer",
+                    "description": "OStim thread ID."
+                },
+                "scene_id": {
+                    "type": "string",
+                    "description": "OStim scene identifier."
+                },
+                "scene_name": {
+                    "type": "string",
+                    "description": "Human-readable OStim scene name."
+                },
+                "act_summary": {
+                    "type": "string",
+                    "description": "Short summary of the active act or tags."
+                }
+            },
+            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 4
+        },
+        "scene_changed": {
+            "description": "An active OStim Standalone scene transitioned to a new animation or position.",
+            "fields": {
+                "thread_id": {
+                    "type": "integer",
+                    "description": "OStim thread ID."
+                },
+                "scene_id": {
+                    "type": "string",
+                    "description": "New OStim scene identifier."
+                },
+                "scene_name": {
+                    "type": "string",
+                    "description": "Human-readable name of the new scene."
+                },
+                "tags": {
+                    "type": "string",
+                    "description": "Comma-separated OStim scene tags."
+                }
+            },
+            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 2
+        },
+        "actor_orgasm": {
+            "description": "A participant reached climax during an OStim Standalone scene.",
+            "fields": {
+                "thread_id": {
+                    "type": "integer",
+                    "description": "OStim thread ID."
+                },
+                "scene_id": {
+                    "type": "string",
+                    "description": "OStim scene identifier."
+                },
+                "scene_name": {
+                    "type": "string",
+                    "description": "Human-readable OStim scene name."
+                }
+            },
+            "roles": ["actor", "partner"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 4
+        },
+        "scene_ended": {
+            "description": "An active OStim Standalone scene ended and participants were released.",
+            "fields": {
+                "thread_id": {
+                    "type": "integer",
+                    "description": "OStim thread ID."
+                },
+                "scene_id": {
+                    "type": "string",
+                    "description": "Last OStim scene identifier."
+                },
+                "scene_name": {
+                    "type": "string",
+                    "description": "Last human-readable OStim scene name."
+                }
+            },
+            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 6
+        }
+    }
+}
