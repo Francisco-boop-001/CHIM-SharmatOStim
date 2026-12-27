@@ -3,7 +3,7 @@
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
     "version": "0.1.0",
-    "description": "Tier 2 CHIM 4 Plugin API 1.0.0 bridge for OStim Standalone intimacy and affection actions with sentiment gating, scene locks, and lifecycle context events.",
+    "description": "Sentiment-gated OStim Standalone intimacy and affection actions for CHIM 4, with active-scene locks, mouth-busy gating, and lifecycle context events. No AIAgent.esp or CHIM core edits.",
     "authors": [
         {
             "name": "Francisco-boop-001"

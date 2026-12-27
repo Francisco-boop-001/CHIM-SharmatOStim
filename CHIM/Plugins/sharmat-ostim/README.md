@@ -1,38 +1,29 @@
-# ShARMAT OStim Bridge (`sharmat-ostim`, CHIM 4 Plugin API `1.0.0`)
+# ShARMAT/OStim for CHIM 4
 
-Tier 2 replacement for ShARMAT Alpha's action dispatch and OStim Standalone lifecycle layer on **CHIM 4.0.0 Beta**.
-Requires **no** `AIAgent.esp` and **no** edits to `/opt/chim`.
+*Consensual OStim scenes, sentiment gates, and noticeably fewer stale locks.*
 
-## Components
-- **Server plugin:** `CHIM/Plugins/sharmat-ostim/` (auto-synced to the CHIM 4 server by `chim.dll` when installed in MO2/Vortex).
-- **Game bridge (Skyrim.esm-only ESL):** `CHIM_SharmatOStim.esp` + `CHIM_SharmatOStim.pex`, `CHIM_SharmatOStimQuest.pex`, `CHIM_SharmatOStimPlayerAlias.pex`.
-- **Never ships `CHIM_API.pex` or `CHIM_API.psc`** (provided by `CHIM 4.0.0 BETA`).
+Brings ShARMAT Alpha's core action dispatch and OStim Standalone lifecycle over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`, and no pretending the legacy bridge still works after an upgrade.
 
-## Actions (14)
-- **Game-backed (`CHIM_SharmatOStim.OnChimAction`):** `StartSex`, `StartThreesome`, `StartBlowJob`, `StartAnalSex`, `StartHandjob`, `StartTitfuck`, `StartMassage`, `Kiss`, `Hug`, `HoldHands`, `RemoveClothes`, `PutOnClothes`, `StopScene`
-- **Server-only:** `RefuseSex`
+## What it adds
 
-## Context Events (4)
-- `plugin.sharmat-ostim.scene_started`
-- `plugin.sharmat-ostim.scene_changed`
-- `plugin.sharmat-ostim.actor_orgasm`
-- `plugin.sharmat-ostim.scene_ended`
-
-## Settings (CHIM 4 UI -> Server Plugins)
-- **General:** `enabled`, `require_player_confirmation`
-- **Scene Events:** `enable_orgasm_turns`, `orgasm_turn_cooldown_seconds`
-- **Sentiment Thresholds:** `use_sentiments`, `allow_when_no_sentiment`, `min_affection_hug`, `min_affection_kiss`, `min_desire_sex`, `min_trust_anal`, `max_negative_block`
+- **14 actions:** `StartSex`, `StartThreesome`, `StartBlowJob`, `StartAnalSex`, `StartHandjob`, `StartTitfuck`, `StartMassage`, `Kiss`, `Hug`, `HoldHands`, `RemoveClothes`, `PutOnClothes`, `StopScene`, and server-only `RefuseSex`.
+- **Sentiment gates:** Reads CHIM 4's 17-dimension Sentiments toward the player before offering intimacy or affection. Enthusiasm matters; so do resentment, contempt, distrust, fear, and hate.
+- **Scene and mouth locks:** Hides `Start*` actions while an NPC is already in a scene, exposes `StopScene`, keeps the prompt section out of ordinary tavern chatter, and marks actors mouth-busy during oral or kissing acts so nobody gives a speech with their mouth full.
+- **4 context events:** `plugin.sharmat-ostim.scene_started`, `scene_changed`, `actor_orgasm` (with cooldown-limited reactions), and `scene_ended`.
+- **Load cleanup:** Clears stashed locks and `sharmat-ostim.in_scene` state on every save load.
 
 ## Install
-### MO2 / Vortex (Recommended)
-1. Install `Chim4SharmatOStim-v0.1.0.zip` and enable `CHIM_SharmatOStim.esp`.
-2. Launch Skyrim with CHIM 4 — `chim.dll` automatically syncs `Data/CHIM/Plugins/sharmat-ostim/` to the CHIM 4 server.
-3. Enable **ShARMAT OStim Bridge** in CHIM 4's Server Plugins UI.
 
-### Manual / Dev Link (WSL Server)
-If linking the server plugin manually instead of relying on mod-folder sync, run as `www-data` (never `root`):
+Install the MO2 ZIP and enable `CHIM_SharmatOStim.esp`; CHIM 4 syncs `CHIM/Plugins/sharmat-ostim/` automatically. Do not add `CHIM_API.pex` — CHIM 4 ships its own copy.
+
+If you link the server folder manually instead, run as `www-data` (never `root`):
+
 ```bash
 php /opt/chim/bin/plugins.php link <path-to-sharmat-ostim>
 php /opt/chim/bin/plugins.php enable sharmat-ostim
 php /opt/chim/bin/plugins.php list
 ```
+
+## Status
+
+Offline-tested `v0.1.0`. In-game OStim animation timing, mouth-busy gating, voice reactions, and save-reload cleanup still need live verification in Skyrim.
