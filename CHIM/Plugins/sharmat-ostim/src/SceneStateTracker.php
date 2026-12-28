@@ -33,13 +33,14 @@ final class SceneStateTracker
     {
         $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
         $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
-        [$ids, $names] = self::extractParticipants($event, $payload);
+        [$ids, $names, $orderedNames] = self::extractParticipants($event, $payload);
 
         $scenes = $this->readScenes($context);
         $scenes[$threadKey] = [
             'thread_id' => (int) ($payload['thread_id'] ?? 0),
             'actor_ids' => $ids,
             'actor_names' => $names,
+            'ordered_actor_names' => $orderedNames,
             'scene_id' => self::cleanString($payload['scene_id'] ?? '', 128),
             'scene_name' => self::cleanString($payload['scene_name'] ?? '', 128),
             'tags' => self::cleanString($payload['act_summary'] ?? ($payload['tags'] ?? ''), 200),
@@ -58,13 +59,14 @@ final class SceneStateTracker
     {
         $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
         $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
-        [$ids, $names] = self::extractParticipants($event, $payload);
+        [$ids, $names, $orderedNames] = self::extractParticipants($event, $payload);
 
         $scenes = $this->readScenes($context);
         $existing = $scenes[$threadKey] ?? [
             'thread_id' => (int) ($payload['thread_id'] ?? 0),
             'actor_ids' => [],
             'actor_names' => [],
+            'ordered_actor_names' => [],
             'scene_id' => '',
             'scene_name' => '',
             'tags' => '',
@@ -77,6 +79,9 @@ final class SceneStateTracker
         }
         if ($names !== []) {
             $existing['actor_names'] = $names;
+        }
+        if ($orderedNames !== []) {
+            $existing['ordered_actor_names'] = $orderedNames;
         }
         if (isset($payload['scene_id']) && is_string($payload['scene_id'])) {
             $existing['scene_id'] = self::cleanString($payload['scene_id'], 128);
@@ -193,12 +198,14 @@ final class SceneStateTracker
     /**
      * @param array<string, mixed> $event
      * @param array<string, mixed> $payload
-     * @return array{0: list<int>, 1: list<string>}
+     * @return array{0: list<int>, 1: list<string>, 2: list<string>}
      */
     private static function extractParticipants(array $event, array $payload): array
     {
         $ids = [];
         $names = [];
+        $orderedFromPayload = [];
+        $orderedFromPresent = [];
 
         $present = is_array($event['characters_present'] ?? null) ? $event['characters_present'] : [];
         foreach ($present as $entry) {
@@ -212,9 +219,13 @@ final class SceneStateTracker
                 }
             }
             if (is_string($entry['name'] ?? null)) {
-                $lower = strtolower(trim($entry['name']));
-                if ($lower !== '' && !in_array($lower, $names, true)) {
-                    $names[] = $lower;
+                $trimmed = trim($entry['name']);
+                $lower = strtolower($trimmed);
+                if ($lower !== '') {
+                    if (!in_array($lower, $names, true)) {
+                        $names[] = $lower;
+                    }
+                    $orderedFromPresent[] = $trimmed;
                 }
             }
         }
@@ -222,22 +233,33 @@ final class SceneStateTracker
         if (is_array($payload['participants'] ?? null)) {
             foreach ($payload['participants'] as $p) {
                 if (is_string($p)) {
-                    $lower = strtolower(trim($p));
-                    if ($lower !== '' && !in_array($lower, $names, true)) {
-                        $names[] = $lower;
+                    $trimmed = trim($p);
+                    $lower = strtolower($trimmed);
+                    if ($lower !== '') {
+                        if (!in_array($lower, $names, true)) {
+                            $names[] = $lower;
+                        }
+                        $orderedFromPayload[] = $trimmed;
                     }
                 }
             }
         } elseif (is_string($payload['participants'] ?? null) && trim($payload['participants']) !== '') {
             foreach (explode(',', $payload['participants']) as $part) {
-                $lower = strtolower(trim($part));
-                if ($lower !== '' && !in_array($lower, $names, true)) {
-                    $names[] = $lower;
+                $trimmed = trim($part);
+                $lower = strtolower($trimmed);
+                if ($lower !== '') {
+                    if (!in_array($lower, $names, true)) {
+                        $names[] = $lower;
+                    }
+                    $orderedFromPayload[] = $trimmed;
                 }
             }
         }
 
-        return [$ids, $names];
+        // Preserve OStim's exact slot ordering from payload['participants'] when present.
+        $orderedNames = $orderedFromPayload !== [] ? $orderedFromPayload : $orderedFromPresent;
+
+        return [$ids, $names, $orderedNames];
     }
 
     /**

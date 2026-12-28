@@ -12,13 +12,16 @@ namespace SharmatOStim;
 
 use Chim\Managers\PluginManager\Api\Hooks;
 use Chim\Managers\PluginManager\Api\Payload\ActionCompletedPayload;
+use Chim\Managers\PluginManager\Api\Payload\ApiResponse;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
 use Chim\Managers\PluginManager\Api\Payload\GameEventPayload;
 use Chim\Managers\PluginManager\Api\Payload\TurnRequestedPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use Chim\Managers\PluginManager\Api\PluginInterface;
 use Chim\Managers\PluginManager\Api\PluginRegistrar;
+use Chim\Managers\PluginManager\Api\PluginRoute;
 use SharmatOStim\Actions\ActionCatalog;
+use Throwable;
 
 final class SharmatOStimPlugin implements PluginInterface
 {
@@ -29,11 +32,16 @@ final class SharmatOStimPlugin implements PluginInterface
 
     private SentimentGate $sentimentGate;
     private SceneStateTracker $sceneTracker;
+    private SceneCatalog $sceneCatalog;
 
-    public function __construct(?SentimentGate $sentimentGate = null, ?SceneStateTracker $sceneTracker = null)
-    {
+    public function __construct(
+        ?SentimentGate $sentimentGate = null,
+        ?SceneStateTracker $sceneTracker = null,
+        ?SceneCatalog $sceneCatalog = null,
+    ) {
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
+        $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog();
     }
 
     public function register(PluginRegistrar $registrar): void
@@ -80,6 +88,74 @@ final class SharmatOStimPlugin implements PluginInterface
             Hooks::PLAYTHROUGH_STARTED,
             fn (): mixed => $this->sceneTracker->clearAll($context),
         );
+
+        $this->registerSceneRoutes($registrar, $context);
+    }
+
+    private function registerSceneRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'scenes', function (PluginRoute $route) use ($context): ApiResponse {
+            try {
+                $q = (string) ($route->query['q'] ?? '');
+                $modpack = (string) ($route->query['modpack'] ?? '');
+                $source = (string) ($route->query['source'] ?? '');
+                $page = max(1, (int) ($route->query['page'] ?? 1));
+                $perPage = max(1, min(200, (int) ($route->query['per_page'] ?? 50)));
+                $result = $this->sceneCatalog->search($context, $q, $modpack, $source, $page, $perPage);
+                $stats = $this->sceneCatalog->stats($context);
+                return new ApiResponse(200, ['ok' => true] + $result + ['stats' => $stats]);
+            } catch (Throwable $e) {
+                return new ApiResponse(500, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
+
+        $registrar->route('POST', 'scenes/import', function (PluginRoute $route) use ($context): ApiResponse {
+            try {
+                $payload = $route->json();
+                if ($payload === null) {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'Request body must be valid JSON.']);
+                }
+                $overwrite = (bool) ($payload['overwrite_custom'] ?? false);
+                $rawBody = $route->body;
+                $records = SceneImportParser::parseJsonPayload($rawBody);
+                if (count($records) > 500) {
+                    return new ApiResponse(413, ['ok' => false, 'error' => 'Maximum 500 scenes per API batch request.']);
+                }
+                if ($records === []) {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'No valid scene records found in JSON body.']);
+                }
+                $counts = $this->sceneCatalog->upsertBatch($context, $records, $overwrite);
+                return new ApiResponse(200, ['ok' => true] + $counts);
+            } catch (Throwable $e) {
+                return new ApiResponse(500, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
+
+        $registrar->route('POST', 'scenes/upsert', function (PluginRoute $route) use ($context): ApiResponse {
+            try {
+                $payload = $route->json();
+                if ($payload === null || !is_string($payload['scene_id'] ?? null) || trim($payload['scene_id']) === '') {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'A valid scene_id is required.']);
+                }
+                $saved = $this->sceneCatalog->upsertOne($context, $payload);
+                return new ApiResponse(200, ['ok' => true, 'scene' => $saved]);
+            } catch (Throwable $e) {
+                return new ApiResponse(400, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
+
+        $registrar->route('DELETE', 'scenes/{scene_id}', function (PluginRoute $route) use ($context): ApiResponse {
+            try {
+                $sceneId = trim((string) ($route->parameters['scene_id'] ?? ''));
+                if ($sceneId === '') {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'Missing scene_id.']);
+                }
+                $deleted = $this->sceneCatalog->deleteOne($context, $sceneId);
+                return new ApiResponse($deleted ? 200 : 404, ['ok' => $deleted, 'deleted' => $deleted]);
+            } catch (Throwable $e) {
+                return new ApiResponse(500, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
     }
 
     /**
@@ -120,12 +196,24 @@ final class SharmatOStimPlugin implements PluginInterface
         $label = $sceneName !== '' ? $sceneName : ($sceneId !== '' ? $sceneId : 'intimate scene');
 
         $actors = is_array($scene['actor_names'] ?? null) ? $scene['actor_names'] : [];
-        $partners = $actors !== [] ? implode(', ', $actors) : 'nearby partner';
+        $orderedNames = is_array($scene['ordered_actor_names'] ?? null) && $scene['ordered_actor_names'] !== []
+            ? $scene['ordered_actor_names']
+            : $actors;
+        $partners = $orderedNames !== [] ? implode(', ', $orderedNames) : 'nearby partner';
         $tags = trim((string) ($scene['tags'] ?? ''));
 
-        $lines = [
-            "You are currently in an active OStim scene ({$label}) with: {$partners}" . ($tags !== '' ? " [tags: {$tags}]." : '.'),
-        ];
+        $desc = $this->sceneCatalog->describeForPrompt($context, $sceneId, $orderedNames, $label, $tags);
+        if ($desc['matched'] && $desc['summary'] !== '') {
+            $sceneLabel = $desc['name'] !== '' ? $desc['name'] : $label;
+            $furnNote = $desc['furniture'] !== '' ? ", on {$desc['furniture']}" : '';
+            $lines = [
+                "Current OStim scene ({$sceneLabel}{$furnNote}): {$desc['summary']}",
+            ];
+        } else {
+            $lines = [
+                "You are currently in an active OStim scene ({$label}) with: {$partners}" . ($tags !== '' ? " [tags: {$tags}]." : '.'),
+            ];
+        }
 
         $npcLower = strtolower(trim((string) ($payload->npcName ?? '')));
         $mouthBusyNames = is_array($scene['mouth_busy_names'] ?? null) ? $scene['mouth_busy_names'] : [];
@@ -175,9 +263,36 @@ final class SharmatOStimPlugin implements PluginInterface
 
         $partner = is_string($payload->details['partner'] ?? null) ? trim($payload->details['partner']) : '';
         $sceneName = is_string($payload->details['scene_name'] ?? null) ? trim($payload->details['scene_name']) : '';
+        $sceneId = is_string($payload->details['scene_id'] ?? null) ? trim($payload->details['scene_id']) : '';
+
+        $activeScene = $this->sceneTracker->findSceneForActor($context, $payload->speakerCharacterId, $payload->speakerName);
+        if ($sceneId === '' && $activeScene !== null) {
+            $sceneId = trim((string) ($activeScene['scene_id'] ?? ''));
+        }
+        $orderedNames = ($activeScene !== null && is_array($activeScene['ordered_actor_names'] ?? null) && $activeScene['ordered_actor_names'] !== [])
+            ? $activeScene['ordered_actor_names']
+            : array_values(array_filter([$payload->speakerName, $partner], static fn (string $s): bool => trim($s) !== ''));
+
+        $detailSummary = '';
+        if ($sceneId !== '') {
+            $desc = $this->sceneCatalog->describeForPrompt($context, $sceneId, $orderedNames, $sceneName);
+            if ($desc['matched'] && $desc['summary'] !== '') {
+                $detailSummary = strlen($desc['summary']) > 200
+                    ? rtrim(mb_strcut($desc['summary'], 0, 197, 'UTF-8')) . '...'
+                    : $desc['summary'];
+            }
+        }
+
         $situation = $partner !== ''
-            ? "You just climaxed during an intimate scene with {$partner}" . ($sceneName !== '' ? " ({$sceneName})." : '.')
-            : 'You just climaxed during an intimate scene.';
+            ? "You just climaxed during an intimate scene with {$partner}"
+            : 'You just climaxed during an intimate scene';
+        if ($detailSummary !== '') {
+            $situation .= " ({$detailSummary})";
+        } elseif ($sceneName !== '') {
+            $situation .= " ({$sceneName}).";
+        } else {
+            $situation .= '.';
+        }
 
         $this->sceneTracker->markOrgasmTurn($context, $payload->speakerCharacterId, $nowUnix);
 
