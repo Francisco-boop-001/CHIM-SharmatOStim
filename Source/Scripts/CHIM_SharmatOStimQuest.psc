@@ -7,6 +7,7 @@ player-confirmed scene launches.}
 
 ; --- Fixed-size thread tracking (8 threads x 5 actor slots = 40) ---
 Bool[] _threadActive
+Bool[] _threadStartEmitted
 Int[] _threadIds
 String[] _threadScenes
 Float[] _threadLastChangeSent
@@ -39,6 +40,7 @@ Bool _initialized = false
 Function EnsureArrays()
     If !_initialized
         _threadActive = new Bool[8]
+        _threadStartEmitted = new Bool[8]
         _threadIds = new Int[8]
         _threadScenes = new String[8]
         _threadLastChangeSent = new Float[8]
@@ -61,6 +63,7 @@ Function EnsureArrays()
         Int i = 0
         While i < 8
             _threadActive[i] = False
+            _threadStartEmitted[i] = False
             _threadIds[i] = -1
             _threadScenes[i] = ""
             _threadLastChangeSent[i] = 0.0
@@ -79,6 +82,16 @@ Function EnsureArrays()
 
         _initialized = True
     EndIf
+
+    ; Safe mid-save upgrade guard when loading a v0.1.0 save onto v0.1.1.
+    If _threadStartEmitted.Length != 8
+        _threadStartEmitted = new Bool[8]
+        Int k = 0
+        While k < 8
+            _threadStartEmitted[k] = False
+            k += 1
+        EndWhile
+    EndIf
 EndFunction
 
 Event OnInit()
@@ -90,6 +103,7 @@ EndEvent
 Function RegisterAllEvents()
     EnsureArrays()
 
+    UnregisterForModEvent("ostim_start")
     UnregisterForModEvent("ostim_thread_start")
     UnregisterForModEvent("ostim_thread_scenechanged")
     UnregisterForModEvent("ostim_scenechanged")
@@ -98,6 +112,7 @@ Function RegisterAllEvents()
     UnregisterForModEvent("ostim_end")
     UnregisterForModEvent("CHIM_Confirmed")
 
+    RegisterForModEvent("ostim_start", "OnOStimPlayerStart")
     RegisterForModEvent("ostim_thread_start", "OnOStimThreadStart")
     RegisterForModEvent("ostim_thread_scenechanged", "OnOStimThreadSceneChanged")
     RegisterForModEvent("ostim_scenechanged", "OnOStimPlayerSceneChanged")
@@ -130,6 +145,7 @@ Function OnGameLoadedReset()
     i = 0
     While i < 8
         _threadActive[i] = False
+        _threadStartEmitted[i] = False
         _threadIds[i] = -1
         _threadScenes[i] = ""
         _threadLastChangeSent[i] = 0.0
@@ -159,27 +175,83 @@ EndFunction
 ; OSTIM LIFECYCLE EVENT HANDLERS
 ; ============================================================
 
-Function OnOStimThreadStart(String eventName, String jsonStr, Float threadIdF, Form sender)
+; Called immediately by CHIM_SharmatOStim after launching or warping a thread so
+; _threadIds / _threadActors are always seeded even if OThread.GetActors returns empty
+; or before ostim_start arrives.
+Function RegisterLaunchedThread(Int tid, Actor[] roster, String sceneId)
     EnsureArrays()
-    Int tid = threadIdF as Int
-    Actor[] actors = ResolveActors(jsonStr, tid)
-    String sceneId = ResolveSceneId(jsonStr, tid)
-    If actors == None || CountValidActors(actors) < 1
+    If tid < 0 || CountValidActors(roster) < 1
         Return
     EndIf
 
-    Actor[] clean = CompactActors(actors, 5)
+    Actor[] clean = CompactActors(roster, 5)
     Int slot = EnsureThreadSlot(tid)
+    If !_threadActive[slot] || _threadIds[slot] != tid
+        _threadStartEmitted[slot] = False
+    EndIf
+
+    If sceneId == ""
+        sceneId = OThread.GetScene(tid)
+    EndIf
+    If sceneId == "" && _threadIds[slot] == tid
+        sceneId = _threadScenes[slot]
+    EndIf
+
     _threadActive[slot] = True
     _threadIds[slot] = tid
     _threadScenes[slot] = sceneId
-    _threadLastChangeSent[slot] = Utility.GetCurrentRealTime()
     StashActorsInSlot(slot, clean)
+    ApplySceneLocks(clean, sceneId)
 
+    If !_threadStartEmitted[slot]
+        _threadStartEmitted[slot] = True
+        _threadLastChangeSent[slot] = Utility.GetCurrentRealTime()
+        EmitSceneStarted(tid, clean, sceneId)
+    EndIf
+EndFunction
+
+Function OnOStimPlayerStart(String eventName, String strArg, Float numArg, Form sender)
+    HandleThreadStart(0, strArg)
+EndFunction
+
+Function OnOStimThreadStart(String eventName, String jsonStr, Float threadIdF, Form sender)
+    HandleThreadStart(threadIdF as Int, jsonStr)
+EndFunction
+
+Function HandleThreadStart(Int tid, String jsonStr)
+    EnsureArrays()
+    Actor[] actors = ResolveActors(jsonStr, tid)
+    If CountValidActors(actors) < 1
+        Return
+    EndIf
+
+    Int slot = EnsureThreadSlot(tid)
+    If !_threadActive[slot] || _threadIds[slot] != tid
+        _threadStartEmitted[slot] = False
+    EndIf
+
+    String sceneId = ResolveSceneId(jsonStr, tid)
+    If sceneId == "" && _threadIds[slot] == tid
+        sceneId = _threadScenes[slot]
+    EndIf
+
+    Actor[] clean = CompactActors(actors, 5)
+    _threadActive[slot] = True
+    _threadIds[slot] = tid
+    _threadScenes[slot] = sceneId
+    StashActorsInSlot(slot, clean)
+    ApplySceneLocks(clean, sceneId)
+
+    If !_threadStartEmitted[slot]
+        _threadStartEmitted[slot] = True
+        _threadLastChangeSent[slot] = Utility.GetCurrentRealTime()
+        EmitSceneStarted(tid, clean, sceneId)
+    EndIf
+EndFunction
+
+Function ApplySceneLocks(Actor[] clean, String sceneId)
     String sceneName = SafeSceneName(sceneId)
-    String tagsCsv = SafeSceneTagsCsv(sceneId)
     String summary = BuildStateSummary(sceneName, clean)
-
     Int i = 0
     While i < clean.Length
         Actor a = clean[i]
@@ -190,8 +262,17 @@ Function OnOStimThreadStart(String eventName, String jsonStr, Float threadIdF, F
         CHIM_API.SetActorState(a, "sharmat-ostim.in_scene", summary, 0)
         i += 1
     EndWhile
+EndFunction
 
+Function EmitSceneStarted(Int tid, Actor[] clean, String sceneId)
+    String sceneName = SafeSceneName(sceneId)
+    String tagsCsv = SafeSceneTagsCsv(sceneId)
     String[] roles = BuildParticipantRoles(clean.Length)
+    If clean.Length != roles.Length || clean.Length < 1
+        Debug.Trace("[CHIM-SharmatOStim] Skipped scene_started: actors=" + clean.Length + " roles=" + roles.Length)
+        Return
+    EndIf
+
     String participantsJson = BuildStringArrayJson(clean)
     String mouthBusyJson = BuildMouthBusyArrayJson(clean, sceneId)
     String eventText = BuildParticipantsText(clean) + " began an OStim scene: " + sceneName + "."
@@ -221,38 +302,29 @@ Function HandleSceneChanged(Int tid, String sceneId)
     EndIf
 
     Actor[] actors = ResolveActors("", tid)
-    If actors == None || CountValidActors(actors) < 1
-        Int existingSlot = FindThreadSlot(tid)
-        If existingSlot >= 0
-            actors = ReadSlotActors(existingSlot)
-        EndIf
-    EndIf
-    If actors == None || CountValidActors(actors) < 1
+    If CountValidActors(actors) < 1
         Return
     EndIf
 
     Actor[] clean = CompactActors(actors, 5)
     Int slot = EnsureThreadSlot(tid)
+    If !_threadActive[slot] || _threadIds[slot] != tid
+        _threadStartEmitted[slot] = False
+    EndIf
+
     Bool sameScene = (_threadActive[slot] && _threadScenes[slot] == sceneId)
     _threadActive[slot] = True
     _threadIds[slot] = tid
     _threadScenes[slot] = sceneId
     StashActorsInSlot(slot, clean)
 
-    String sceneName = SafeSceneName(sceneId)
-    String summary = BuildStateSummary(sceneName, clean)
-
     ; Always update mouth-busy and animation locks immediately (no throttle).
-    Int i = 0
-    While i < clean.Length
-        Actor a = clean[i]
-        If a != Game.GetPlayer()
-            CHIM_API.SetAnimationBusy(a, True)
-            CHIM_API.SetMouthBusy(a, IsActorMouthBusyInScene(a, sceneId, i))
-        EndIf
-        CHIM_API.SetActorState(a, "sharmat-ostim.in_scene", summary, 0)
-        i += 1
-    EndWhile
+    ApplySceneLocks(clean, sceneId)
+
+    If !_threadStartEmitted[slot]
+        _threadStartEmitted[slot] = True
+        EmitSceneStarted(tid, clean, sceneId)
+    EndIf
 
     ; Throttle context event emission so rapid animation cycling does not spam prompts/DB.
     Float now = Utility.GetCurrentRealTime()
@@ -264,8 +336,14 @@ Function HandleSceneChanged(Int tid, String sceneId)
     EndIf
     _threadLastChangeSent[slot] = now
 
+    String sceneName = SafeSceneName(sceneId)
     String tagsCsv = SafeSceneTagsCsv(sceneId)
     String[] roles = BuildParticipantRoles(clean.Length)
+    If clean.Length != roles.Length || clean.Length < 1
+        Debug.Trace("[CHIM-SharmatOStim] Skipped scene_changed: actors=" + clean.Length + " roles=" + roles.Length)
+        Return
+    EndIf
+
     String eventText = BuildParticipantsText(clean) + " shifted the OStim scene to: " + sceneName + "."
     String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
     payloadJson += "\",\"thread_id\":" + tid
@@ -286,44 +364,38 @@ Function OnOStimActorOrgasm(String eventName, String strArg, Float numArg, Form 
     EndIf
 
     Int tid = numArg as Int
-    String sceneId = OThread.GetScene(tid)
+    Int slot = FindThreadSlot(tid)
+    ; OStimStandalone passes SceneID in strArg on ostim_actor_orgasm.
+    String sceneId = strArg
     If sceneId == ""
-        Int slot = FindThreadSlot(tid)
-        If slot >= 0
-            sceneId = _threadScenes[slot]
-        EndIf
+        sceneId = OThread.GetScene(tid)
+    EndIf
+    If sceneId == "" && slot >= 0
+        sceneId = _threadScenes[slot]
     EndIf
     String sceneName = SafeSceneName(sceneId)
 
     Actor[] participants = ResolveActors("", tid)
-    If participants == None || CountValidActors(participants) < 1
-        Int slotP = FindThreadSlot(tid)
-        If slotP >= 0
-            participants = ReadSlotActors(slotP)
-        EndIf
+    Actor partner = FindPrimaryPartner(orgasmer, participants)
+    If partner == None && tid == 0 && orgasmer != Game.GetPlayer()
+        partner = Game.GetPlayer()
     EndIf
 
-    Actor partner = FindPrimaryPartner(orgasmer, participants)
     String partnerName = ""
     If partner != None
         partnerName = partner.GetDisplayName()
     EndIf
 
-    ; Build actor/role arrays (1 or 2 entries)
-    Actor[] evActors
-    String[] evRoles
+    ; Build actor/role arrays without ever assigning or comparing an array to None
+    ; (Caprica emits CAST <arrayTemp> None which corrupts Skyrim VM temp array slots).
+    Actor[] evActors = OActorUtil.ToArray(orgasmer)
+    String[] evRoles = new String[1]
+    evRoles[0] = "actor"
     If partner != None && partner != orgasmer
-        evActors = new Actor[2]
-        evActors[0] = orgasmer
-        evActors[1] = partner
+        evActors = OActorUtil.ToArray(orgasmer, partner)
         evRoles = new String[2]
         evRoles[0] = "actor"
         evRoles[1] = "partner"
-    Else
-        evActors = new Actor[1]
-        evActors[0] = orgasmer
-        evRoles = new String[1]
-        evRoles[0] = "actor"
     EndIf
 
     String eventText = orgasmer.GetDisplayName() + " climaxed during an OStim scene"
@@ -336,7 +408,11 @@ Function OnOStimActorOrgasm(String eventName, String strArg, Float numArg, Form 
     payloadJson += "\",\"thread_id\":" + tid
     payloadJson += ",\"scene_id\":\"" + EscapeJson(sceneId)
     payloadJson += "\",\"scene_name\":\"" + EscapeJson(sceneName) + "\"}"
-    CHIM_API.SendContextEvent("plugin.sharmat-ostim.actor_orgasm", evActors, evRoles, payloadJson)
+    If evActors.Length == evRoles.Length && evActors.Length >= 1
+        CHIM_API.SendContextEvent("plugin.sharmat-ostim.actor_orgasm", evActors, evRoles, payloadJson)
+    Else
+        Debug.Trace("[CHIM-SharmatOStim] Skipped actor_orgasm: actors=" + evActors.Length + " roles=" + evRoles.Length)
+    EndIf
 
     ; Request a short rate-limited dialogue turn for non-player actors with a free mouth out of combat.
     If orgasmer != Game.GetPlayer() && !CHIM_API.IsMouthBusy(orgasmer) && !orgasmer.IsInCombat()
@@ -362,16 +438,12 @@ EndFunction
 Function HandleThreadEnd(Int tid, String jsonStr)
     EnsureArrays()
     Int slot = FindThreadSlot(tid)
-    Actor[] actors = ResolveActors(jsonStr, tid)
-    If (actors == None || CountValidActors(actors) < 1) && slot >= 0
-        actors = ReadSlotActors(slot)
-    EndIf
-
     ; Avoid duplicate scene_ended events when both ostim_end and ostim_thread_end fire for thread 0.
     If slot >= 0 && !_threadActive[slot]
         Return
     EndIf
 
+    Actor[] actors = ResolveActors(jsonStr, tid)
     String sceneId = ResolveSceneId(jsonStr, tid)
     If sceneId == "" && slot >= 0
         sceneId = _threadScenes[slot]
@@ -380,13 +452,14 @@ Function HandleThreadEnd(Int tid, String jsonStr)
 
     If slot >= 0
         _threadActive[slot] = False
+        _threadStartEmitted[slot] = False
         _threadIds[slot] = -1
         _threadScenes[slot] = ""
         _threadLastChangeSent[slot] = 0.0
         ClearSlotActors(slot)
     EndIf
 
-    If actors == None || CountValidActors(actors) < 1
+    If CountValidActors(actors) < 1
         Return
     EndIf
 
@@ -403,6 +476,11 @@ Function HandleThreadEnd(Int tid, String jsonStr)
     EndWhile
 
     String[] roles = BuildParticipantRoles(clean.Length)
+    If clean.Length != roles.Length || clean.Length < 1
+        Debug.Trace("[CHIM-SharmatOStim] Skipped scene_ended: actors=" + clean.Length + " roles=" + roles.Length)
+        Return
+    EndIf
+
     String eventText = BuildParticipantsText(clean) + " ended the OStim scene (" + sceneName + ")."
     String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
     payloadJson += "\",\"thread_id\":" + tid
@@ -679,31 +757,47 @@ Actor[] Function ReadSlotActors(Int slot)
 EndFunction
 
 Actor[] Function ResolveActors(String jsonStr, Int tid)
-    Actor[] actors = None
-    If jsonStr != ""
+    ; Never assign or compare arrays to None (Caprica CAST <arrayTemp> None bug).
+    Actor[] actors = OActorUtil.EmptyArray()
+    If jsonStr != "" && StringUtil.GetNthChar(jsonStr, 0) == "{"
         actors = OJSON.GetActors(jsonStr)
     EndIf
-    If actors == None || CountValidActors(actors) < 1
+    If CountValidActors(actors) < 1
         actors = OThread.GetActors(tid)
+    EndIf
+    If CountValidActors(actors) < 1
+        Actor[] indexed = new Actor[5]
+        Int idx = 0
+        While idx < 5
+            indexed[idx] = OThread.GetActor(tid, idx)
+            idx += 1
+        EndWhile
+        actors = CompactActors(indexed, 5)
+    EndIf
+    If CountValidActors(actors) < 1
+        Int slot = FindThreadSlot(tid)
+        If slot >= 0
+            actors = ReadSlotActors(slot)
+        EndIf
     EndIf
     Return actors
 EndFunction
 
 String Function ResolveSceneId(String jsonStr, Int tid)
     String sceneId = ""
-    If jsonStr != ""
+    If jsonStr != "" && StringUtil.GetNthChar(jsonStr, 0) == "{"
         sceneId = OJSON.GetScene(jsonStr)
     EndIf
     If sceneId == ""
         sceneId = OThread.GetScene(tid)
     EndIf
+    If sceneId == "" && jsonStr != "" && StringUtil.GetNthChar(jsonStr, 0) != "{"
+        sceneId = jsonStr
+    EndIf
     Return sceneId
 EndFunction
 
 Int Function CountValidActors(Actor[] actors)
-    If actors == None
-        Return 0
-    EndIf
     Int n = 0
     Int i = 0
     While i < actors.Length
@@ -738,9 +832,6 @@ Actor[] Function CompactActors(Actor[] actors, Int maxCount)
 EndFunction
 
 Actor Function FindPrimaryPartner(Actor selfActor, Actor[] participants)
-    If participants == None
-        Return None
-    EndIf
     Int i = 0
     While i < participants.Length
         If participants[i] != None && participants[i] != selfActor
@@ -777,11 +868,12 @@ String Function SafeSceneName(String sceneId)
 EndFunction
 
 String Function SafeSceneTagsCsv(String sceneId)
+    ; Never compare arrays to None under Caprica.
     If sceneId == ""
         Return ""
     EndIf
     String[] tags = OMetadata.GetSceneTags(sceneId)
-    If tags == None || tags.Length == 0
+    If tags.Length == 0
         Return ""
     EndIf
     String result = ""
@@ -799,15 +891,14 @@ String Function SafeSceneTagsCsv(String sceneId)
 EndFunction
 
 String[] Function BuildParticipantRoles(Int count)
-    String[] roles = new String[5]
     If count < 1
         count = 1
     ElseIf count > 5
         count = 5
     EndIf
 
+    String[] roles = new String[1]
     If count == 1
-        roles = new String[1]
         roles[0] = "initiator"
     ElseIf count == 2
         roles = new String[2]

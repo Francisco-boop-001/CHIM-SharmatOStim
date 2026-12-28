@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "0.1.0",
+    "version": "0.1.1",
     "description": "Sentiment-gated OStim Standalone intimacy and affection actions for CHIM 4, with active-scene locks, mouth-busy gating, and lifecycle context events. No AIAgent.esp or CHIM core edits.",
     "authors": [
         {

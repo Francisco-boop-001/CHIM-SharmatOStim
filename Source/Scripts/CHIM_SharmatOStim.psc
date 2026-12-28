@@ -190,6 +190,13 @@ Int Function LaunchOrShiftOStim(Actor[] roster, String actKey, String sceneTag) 
             String shiftScene = PickSceneId(current, actKey, sceneTag, chaste, OThread.GetFurnitureType(t0))
             If shiftScene != ""
                 OThread.WarpTo(t0, shiftScene, True)
+                CHIM_SharmatOStimQuest qWarp = Quest.GetQuest("CHIM_SharmatOStimQuest") as CHIM_SharmatOStimQuest
+                If qWarp != None
+                    If current.Length < 1
+                        current = roster
+                    EndIf
+                    qWarp.RegisterLaunchedThread(t0, current, shiftScene)
+                EndIf
                 Return t0
             EndIf
             Return -1
@@ -258,7 +265,14 @@ Int Function LaunchOrShiftOStim(Actor[] roster, String actKey, String sceneTag) 
         OThreadBuilder.NoFurniture(builderId)
     EndIf
 
-    Return OThreadBuilder.Start(builderId)
+    Int tid = OThreadBuilder.Start(builderId)
+    If tid >= 0
+        CHIM_SharmatOStimQuest qStart = Quest.GetQuest("CHIM_SharmatOStimQuest") as CHIM_SharmatOStimQuest
+        If qStart != None
+            qStart.RegisterLaunchedThread(tid, ordered, sceneId)
+        EndIf
+    EndIf
+    Return tid
 EndFunction
 
 String Function PickSceneId(Actor[] actors, String actKey, String sceneTag, Bool chaste, String furnitureType) Global

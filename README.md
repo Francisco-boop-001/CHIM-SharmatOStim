@@ -4,11 +4,19 @@
 
 Skyrim already lets your companions remember dragons, dungeons, and that one bandit who definitely had it coming. Now CHIM 4 NPCs can also initiate, refuse, or end OStim Standalone scenes based on how they actually feel about you — without dragging legacy `AIAgent.esp` into a CHIM 4 setup or editing `/opt/chim`.
 
-**Release: [v0.1.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.1.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.1.0/Chim4SharmatOStim-v0.1.0.zip). The offline checks are green; live Skyrim playtesting is still ahead. Treat this as a first cut, not settled truth.
+**Release: [v0.1.1 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.1.1).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.1.1/Chim4SharmatOStim-v0.1.1.zip). Fixes the OStim lifecycle events (`scene_started` / `scene_changed` / `scene_ended`) and the `actors=0, roles=1` `SendContextEvent` refusal found in the first live playtest. Static checks and bytecode verification are green; live Skyrim verification of `v0.1.1` is still ahead.
+
+## What changed in v0.1.1
+
+- Fixed a Caprica `CAST <arrayTemp> None` temp-slot bug that nulled `Actor[]` arguments passed to `CHIM_API.SendContextEvent` (verified 0 array-to-`None` casts across all 3 compiled `.pas` dumps).
+- Registered `ostim_start` (with `_threadStartEmitted` deduplication) so player thread `0` emits `scene_started` once even when `ostim_thread_start` does not fire.
+- Seeded `_threadIds` / `_threadActors` directly from `CHIM_SharmatOStim.LaunchOrShiftOStim()` on both launch and in-place warp, added `OThread.GetActor(tid, 0..4)` indexed fallback in `ResolveActors()`, and guarded `OJSON` calls on `{`.
+- Updated `OnOStimActorOrgasm()` to prefer `strArg` as `sceneId`, use `OActorUtil.ToArray(...)` for `evActors`, fall back to `Game.GetPlayer()` on thread `0`, and verify matching `actors`/`roles` lengths before calling `SendContextEvent`.
+- Added a mid-save upgrade guard for `_threadStartEmitted.Length != 8` when loading a `v0.1.0` save on `v0.1.1`.
 
 ## Install
 
-1. Download **Chim4SharmatOStim-v0.1.0.zip** from the release above. The GitHub source archive is fine for reading, but install the release ZIP as one mod in MO2 or Vortex.
+1. Download **Chim4SharmatOStim-v0.1.1.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.1.0` if already installed).
 2. Enable `CHIM_SharmatOStim.esp`. It is ESL-flagged, requires only `Skyrim.esm`, and makes zero worldspace or cell edits.
 3. Launch Skyrim with CHIM 4. `chim.dll` syncs the bundled `CHIM/Plugins/sharmat-ostim/` folder to your server automatically.
 4. Open CHIM 4's **Server Plugins** page and enable **ShARMAT OStim Bridge**.

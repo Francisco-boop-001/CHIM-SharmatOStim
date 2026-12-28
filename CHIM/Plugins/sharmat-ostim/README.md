@@ -26,4 +26,4 @@ php /opt/chim/bin/plugins.php list
 
 ## Status
 
-Offline-tested `v0.1.0`. In-game OStim animation timing, mouth-busy gating, voice reactions, and save-reload cleanup still need live verification in Skyrim.
+Offline-tested `v0.1.1` (fixes OStim `scene_started`/`scene_changed`/`scene_ended` lifecycle events and `actor_orgasm` `actors=0` `SendContextEvent` refusal). In-game OStim animation timing, mouth-busy gating, voice reactions, and save-reload cleanup still need live verification in Skyrim.
