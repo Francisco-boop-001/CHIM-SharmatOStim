@@ -96,11 +96,14 @@ final class SentimentGate
      *   min_trust_anal: int,
      *   max_negative_block: int,
      *   open_mode?: bool,
-     *   bold_mode?: bool
+     *   bold_mode?: bool,
+     *   skooma_affects_intimacy?: bool,
+     *   skooma_addiction_bargain?: bool
      * } $thresholds
      * @param array<string, int>|null $vector Pre-fetched sentiment vector, or null if absent.
      * @param array<string, mixed>|null $profile Optional NPC intimacy profile.
      * @param string|null $actionName Optional wire action name for hard-limit checks.
+     * @param int $skoomaStage Active Skooma stage (0=sober, 1=euphoric, 2=wired, 3=withdrawal).
      */
     public static function evaluate(
         string $category,
@@ -109,6 +112,7 @@ final class SentimentGate
         array $thresholds,
         ?array $profile = null,
         ?string $actionName = null,
+        int $skoomaStage = 0,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
             return true;
@@ -136,9 +140,11 @@ final class SentimentGate
         $openMode = (bool) ($thresholds['open_mode'] ?? false);
         $boldMode = (bool) ($thresholds['bold_mode'] ?? false) || (bool) ($profile['is_bold'] ?? false);
         $isWorker = (bool) ($profile['is_worker'] ?? false);
+        $skoomaAffects = (bool) ($thresholds['skooma_affects_intimacy'] ?? false);
+        $skoomaBargain = (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
 
         if ($vector === null) {
-            return $openMode || $isWorker || $thresholds['allow_when_no_sentiment'];
+            return $openMode || $isWorker || ($skoomaBargain && $category === self::CATEGORY_SEXUAL) || $thresholds['allow_when_no_sentiment'];
         }
 
         $love = $vector['Love'] ?? 0;
@@ -153,7 +159,7 @@ final class SentimentGate
             $vector['Contempt'] ?? 0,
         );
 
-        // Negative ceiling is ALWAYS honored even in open/bold/worker modes.
+        // Negative ceiling is ALWAYS honored even in open/bold/worker/bargain modes.
         if ($maxNegative >= $thresholds['max_negative_block']) {
             return false;
         }
@@ -162,10 +168,27 @@ final class SentimentGate
             return true;
         }
 
+        if ($skoomaBargain && $category === self::CATEGORY_SEXUAL) {
+            return true;
+        }
+
         $minHug = $boldMode ? max(10, intdiv($thresholds['min_affection_hug'], 2)) : $thresholds['min_affection_hug'];
         $minKiss = $boldMode ? max(10, intdiv($thresholds['min_affection_kiss'], 2)) : $thresholds['min_affection_kiss'];
         $minSex = $boldMode ? max(10, intdiv($thresholds['min_desire_sex'], 2)) : $thresholds['min_desire_sex'];
         $minAnal = $boldMode ? max(10, intdiv($thresholds['min_trust_anal'], 2)) : $thresholds['min_trust_anal'];
+
+        if ($skoomaAffects) {
+            if ($skoomaStage === 1) {
+                $minHug = max(10, $minHug - 10);
+                $minKiss = max(10, $minKiss - 10);
+                $minSex = max(10, $minSex - 10);
+            } elseif ($skoomaStage === 2) {
+                $minHug = max(10, $minHug - 20);
+                $minKiss = max(10, $minKiss - 20);
+                $minSex = max(10, $minSex - 20);
+                $minAnal = max(20, $minAnal - 10);
+            }
+        }
 
         return match ($category) {
             self::CATEGORY_AFFECTION_LIGHT => max($affection, $love) >= $minHug,
@@ -192,7 +215,9 @@ final class SentimentGate
      *   min_trust_anal: int,
      *   max_negative_block: int,
      *   open_mode?: bool,
-     *   bold_mode?: bool
+     *   bold_mode?: bool,
+     *   skooma_affects_intimacy?: bool,
+     *   skooma_addiction_bargain?: bool
      * } $thresholds
      * @param array<string, mixed>|null $profile
      */
@@ -205,6 +230,7 @@ final class SentimentGate
         array $thresholds,
         ?array $profile = null,
         ?string $actionName = null,
+        int $skoomaStage = 0,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
             return true;
@@ -223,6 +249,6 @@ final class SentimentGate
             return true;
         }
         $vector = $this->vectorFor($playthroughId, $characterId, $gamets);
-        return self::evaluate($category, $actorName, $vector, $thresholds, $profile, $actionName);
+        return self::evaluate($category, $actorName, $vector, $thresholds, $profile, $actionName, $skoomaStage);
     }
 }

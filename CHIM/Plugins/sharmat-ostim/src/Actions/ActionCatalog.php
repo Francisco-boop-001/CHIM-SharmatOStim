@@ -13,6 +13,7 @@ use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
+use SharmatOStim\SkoomaTracker;
 
 final class ActionCatalog
 {
@@ -51,6 +52,7 @@ final class ActionCatalog
         SceneStateTracker $sceneTracker,
         ?IntimacyProfileStore $profileStore = null,
         ?IntimacyMemory $intimacyMemory = null,
+        ?SkoomaTracker $skoomaTracker = null,
     ): array {
         $optTarget = ActionArgument::string('target', false, 'Name of the partner to interact with (defaults to the player).');
         $reqTarget = ActionArgument::string('target', true, 'Name of the first partner (or player).');
@@ -68,7 +70,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL,
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -77,7 +79,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL,
                 [$reqTarget, $reqSecondTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -86,7 +88,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL,
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -95,7 +97,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL_ANAL,
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -104,7 +106,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL,
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -113,7 +115,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL,
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -122,7 +124,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_AFFECTION_DEEP,
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -131,7 +133,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_AFFECTION_DEEP,
                 [$optTarget],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -140,7 +142,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_AFFECTION_LIGHT,
                 [$optTarget],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -149,7 +151,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_AFFECTION_LIGHT,
                 [$optTarget],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -158,7 +160,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_SEXUAL,
                 [],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -167,7 +169,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_ALWAYS,
                 [],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -176,7 +178,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_ALWAYS,
                 [$optAct, $optSceneTag],
                 isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory, isDirectionAction: true,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker, isDirectionAction: true,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -185,7 +187,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_ALWAYS,
                 [$reqPace],
                 isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory, isDirectionAction: true,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker, isDirectionAction: true,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -194,7 +196,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_ALWAYS,
                 [],
                 isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -203,7 +205,7 @@ final class ActionCatalog
                 SentimentGate::CATEGORY_REFUSE,
                 [$optReason],
                 isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
-                profileStore: $profileStore, intimacyMemory: $intimacyMemory,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
             ),
         ];
     }

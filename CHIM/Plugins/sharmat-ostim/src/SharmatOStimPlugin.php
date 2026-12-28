@@ -14,8 +14,11 @@ use Chim\Managers\PluginManager\Api\Hooks;
 use Chim\Managers\PluginManager\Api\Payload\ActionCompletedPayload;
 use Chim\Managers\PluginManager\Api\Payload\ApiResponse;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
+use Chim\Managers\PluginManager\Api\Payload\CoreActionCompletedEvent;
 use Chim\Managers\PluginManager\Api\Payload\DialogueReplyCompletedEvent;
 use Chim\Managers\PluginManager\Api\Payload\GameEventPayload;
+use Chim\Managers\PluginManager\Api\Payload\GameEventRecordedEvent;
+use Chim\Managers\PluginManager\Api\Payload\TtsTextPayload;
 use Chim\Managers\PluginManager\Api\Payload\TurnRequestedPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use Chim\Managers\PluginManager\Api\PluginInterface;
@@ -48,6 +51,11 @@ final class SharmatOStimPlugin implements PluginInterface
     private IntimacyMemory $intimacyMemory;
     private IntimacyProfileGenerator $profileGenerator;
     private IntimacyPromptEngine $promptEngine;
+    private SkoomaTracker $skoomaTracker;
+    private SkoomaPromptStore $skoomaPrompts;
+
+    /** @var array<string, mixed>|null Active NPC Skooma state correlated within the current dialogue HTTP request for tts.text. */
+    private ?array $activeTurnSkoomaState = null;
 
     public function __construct(
         ?SentimentGate $sentimentGate = null,
@@ -60,6 +68,8 @@ final class SharmatOStimPlugin implements PluginInterface
         ?IntimacyMemory $intimacyMemory = null,
         ?IntimacyProfileGenerator $profileGenerator = null,
         ?IntimacyPromptEngine $promptEngine = null,
+        ?SkoomaTracker $skoomaTracker = null,
+        ?SkoomaPromptStore $skoomaPrompts = null,
     ) {
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
@@ -78,13 +88,15 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->sentimentGate,
             $this->fertilityTracker,
         );
+        $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker();
+        $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore();
     }
 
     public function register(PluginRegistrar $registrar): void
     {
         $context = $registrar->context();
 
-        foreach (ActionCatalog::all($context, $this->sentimentGate, $this->sceneTracker, $this->profileStore, $this->intimacyMemory) as $action) {
+        foreach (ActionCatalog::all($context, $this->sentimentGate, $this->sceneTracker, $this->profileStore, $this->intimacyMemory, $this->skoomaTracker) as $action) {
             $registrar->action($action);
         }
 
@@ -106,6 +118,17 @@ final class SharmatOStimPlugin implements PluginInterface
             after: 'character',
         );
 
+        $registrar->promptSection(
+            'sharmat_skooma_state',
+            fn (ContextSectionsPayload $payload): array => $this->skoomaPromptLines($context, $payload),
+            after: 'character',
+        );
+
+        $registrar->filter(
+            Hooks::TTS_TEXT,
+            fn (TtsTextPayload $payload): TtsTextPayload => $this->onTtsText($context, $payload),
+        );
+
         $registrar->filter(
             Hooks::PLUGIN_ACTION_COMPLETED,
             fn (ActionCompletedPayload $payload): ActionCompletedPayload => $this->onActionCompleted($context, $payload),
@@ -122,11 +145,21 @@ final class SharmatOStimPlugin implements PluginInterface
         );
 
         $registrar->on(
+            Hooks::GAME_EVENT_RECORDED,
+            fn (GameEventRecordedEvent $event): mixed => $this->onGameEventRecorded($context, $event),
+        );
+
+        $registrar->on(
+            Hooks::CORE_ACTION_COMPLETED,
+            fn (CoreActionCompletedEvent $event): mixed => $this->onCoreActionCompleted($context, $event),
+        );
+
+        $registrar->on(
             Hooks::DIALOGUE_REPLY_COMPLETED,
             fn (DialogueReplyCompletedEvent $event): mixed => $this->onDialogueReplyCompleted($context, $event),
         );
 
-        // save.loaded clears transient OStim scene locks only; pregnancy & intimacy memory persist across save loads.
+        // save.loaded clears transient OStim scene locks only; pregnancy, intimacy memory & skooma persist across save loads.
         $registrar->on(
             Hooks::SAVE_LOADED,
             fn (): mixed => $this->sceneTracker->clearAll($context),
@@ -138,12 +171,14 @@ final class SharmatOStimPlugin implements PluginInterface
                 $this->sceneTracker->clearAll($context);
                 $this->fertilityTracker->clearAll($context);
                 $this->intimacyMemory->clearAll($context);
+                $this->skoomaTracker->clearAll($context);
             },
         );
 
         $this->registerSceneRoutes($registrar, $context);
         $this->registerFertilityRoutes($registrar, $context);
         $this->registerProfileRoutes($registrar, $context);
+        $this->registerSkoomaRoutes($registrar, $context);
     }
 
     /**
@@ -339,13 +374,93 @@ final class SharmatOStimPlugin implements PluginInterface
         });
     }
 
+    private function registerSkoomaRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'skooma/state', function () use ($context): ApiResponse {
+            return new ApiResponse(200, [
+                'ok' => true,
+                'actors' => $this->skoomaTracker->allActors($context),
+            ]);
+        });
+
+        $registrar->route('POST', 'skooma/action', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Request body must be valid JSON.']);
+            }
+            $op = strtolower(trim((string) ($body['op'] ?? 'set_stage')));
+            $isPlayer = (bool) ($body['is_player'] ?? false);
+            $cid = $isPlayer ? 0 : (int) ($body['character_id'] ?? 0);
+            $name = trim((string) ($body['name'] ?? ($isPlayer ? 'Player' : '')));
+            if (!$isPlayer && $cid <= 0 && $name === '') {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Provide is_player=true or a valid character_id/name.']);
+            }
+            if ($op === 'sober') {
+                $this->skoomaTracker->soberActor($context, $cid, $name, $isPlayer);
+                return new ApiResponse(200, ['ok' => true, 'actors' => $this->skoomaTracker->allActors($context)]);
+            }
+            if ($op === 'dose') {
+                $itemName = trim((string) ($body['item_name'] ?? 'Skooma'));
+                $classified = SkoomaPromptStore::classifyItem(
+                    $itemName,
+                    is_string($body['base_rid'] ?? null) ? $body['base_rid'] : null,
+                    is_string($body['base_plugin'] ?? null) ? $body['base_plugin'] : null,
+                    $this->skoomaPrompts->getMatchTerms($context),
+                ) ?? ['kind' => 'skooma', 'label' => 'Skooma', 'potency' => 1, 'sap_haze' => false, 'mild' => false];
+                $state = $this->skoomaTracker->recordDose($context, $cid, $name, $isPlayer, $classified);
+                return new ApiResponse(200, ['ok' => true, 'state' => $state, 'actors' => $this->skoomaTracker->allActors($context)]);
+            }
+            $stage = (int) ($body['stage'] ?? 0);
+            $substance = trim((string) ($body['substance'] ?? 'skooma'));
+            $state = $this->skoomaTracker->setManualStage($context, $cid, $name, $isPlayer, $stage, $substance);
+            return new ApiResponse(200, ['ok' => true, 'state' => $state, 'actors' => $this->skoomaTracker->allActors($context)]);
+        });
+
+        $registrar->route('GET', 'skooma/prompts', function () use ($context): ApiResponse {
+            return new ApiResponse(200, [
+                'ok' => true,
+                'prompts' => $this->skoomaPrompts->getAll($context),
+                'defaults' => SkoomaPromptStore::defaults(),
+                'match_terms' => $this->skoomaPrompts->getMatchTerms($context),
+                'default_match_terms' => SkoomaPromptStore::defaultMatchTerms(),
+            ]);
+        });
+
+        $registrar->route('POST', 'skooma/prompts', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Request body must be valid JSON.']);
+            }
+            $promptsInput = is_array($body['prompts'] ?? null) ? $body['prompts'] : $body;
+            $saved = $this->skoomaPrompts->save($context, $promptsInput);
+            $terms = array_key_exists('match_terms', $body) && is_array($body['match_terms'])
+                ? $this->skoomaPrompts->saveMatchTerms($context, $body['match_terms'])
+                : $this->skoomaPrompts->getMatchTerms($context);
+            return new ApiResponse(200, ['ok' => true, 'prompts' => $saved, 'match_terms' => $terms]);
+        });
+    }
+
     /**
-     * Hides incompatible actions based on whether the answering NPC is inside an active OStim scene.
+     * Hides incompatible actions based on whether the answering NPC is inside an active OStim scene,
+     * and correlates the active speaker's Skooma state for the subsequent tts.text filter.
      */
     public function filterContextSections(PluginContext $context, ContextSectionsPayload $payload): ContextSectionsPayload
     {
+        $this->activeTurnSkoomaState = null;
+
         if (!$context->setting('enabled') || $payload->npcCharacterId === null) {
             return $payload;
+        }
+
+        if ($context->setting('skooma_enabled') && !SentimentGate::isProtectedMinorName($payload->npcName)) {
+            $this->skoomaTracker->recordClock($context, $payload->gamets);
+            $state = $this->skoomaTracker->getActorState(
+                $context,
+                $payload->npcCharacterId,
+                (string) ($payload->npcName ?? ''),
+                $payload->gamets,
+            );
+            $this->activeTurnSkoomaState = ($state !== null && (int) ($state['stage'] ?? 0) > 0) ? $state : null;
         }
 
         $inScene = $this->sceneTracker->isActorInScene($context, $payload->npcCharacterId, $payload->npcName);
@@ -354,6 +469,73 @@ final class SharmatOStimPlugin implements PluginInterface
         }
 
         return $payload->withoutActions(ActionCatalog::OUT_OF_SCENE_HIDDEN);
+    }
+
+    /**
+     * Applies native ffmpeg TTS voice parameters (tempo, pitch, wobble) when the current turn's
+     * speaking NPC is under the effect of Skooma, Sleeping Tree Sap, or withdrawal.
+     */
+    public function onTtsText(PluginContext $context, TtsTextPayload $payload): TtsTextPayload
+    {
+        if (!$context->setting('enabled') || !$context->setting('skooma_enabled') || !$context->setting('skooma_tts_fx_enabled')) {
+            return $payload;
+        }
+        $params = $this->skoomaTracker->ttsVoiceParamsForState($this->activeTurnSkoomaState, $context);
+        return $params !== null ? $payload->withVoiceParams($params) : $payload;
+    }
+
+    /**
+     * Injects active Skooma / Sleeping Tree Sap / withdrawal / bargain / player-awareness prompt lines.
+     *
+     * @return list<string>
+     */
+    public function skoomaPromptLines(PluginContext $context, ContextSectionsPayload $payload, int $nowUnix = 0): array
+    {
+        if (!$context->setting('enabled') || !$context->setting('skooma_enabled') || $payload->npcCharacterId === null) {
+            return [];
+        }
+        $npcName = trim((string) ($payload->npcName ?? ''));
+        if (SentimentGate::isProtectedMinorName($npcName)) {
+            return [];
+        }
+
+        $this->skoomaTracker->recordClock($context, $payload->gamets);
+        $templates = $this->skoomaPrompts->getAll($context);
+        $lines = [];
+
+        $state = $this->skoomaTracker->getActorState($context, $payload->npcCharacterId, $npcName, $payload->gamets, $nowUnix);
+        $npcStage = $state !== null ? (int) ($state['stage'] ?? 0) : 0;
+
+        if ($npcStage >= 1 && $state !== null) {
+            $vars = [
+                'substance' => (string) ($state['substance_label'] ?? 'Skooma'),
+                'hours_left' => (string) ($state['hours_left'] ?? 0),
+            ];
+            $key = ($npcStage === 1 && !empty($state['sap_haze']))
+                ? 'skooma_sap_haze'
+                : 'skooma_stage_' . min(3, $npcStage);
+            if (isset($templates[$key])) {
+                $lines[] = SkoomaPromptStore::render($templates[$key], $vars);
+            }
+            if ($npcStage >= 3 && (bool) $context->setting('skooma_addiction_bargain')) {
+                $lines[] = SkoomaPromptStore::render($templates['skooma_addiction_bargain'], $vars);
+            }
+        }
+
+        if ((bool) $context->setting('skooma_player_awareness')) {
+            $playerState = $this->skoomaTracker->getPlayerState($context, $payload->gamets, $nowUnix);
+            if ($playerState !== null && (int) ($playerState['stage'] ?? 0) >= 1) {
+                $lines[] = SkoomaPromptStore::render($templates['skooma_player_high'], [
+                    'substance' => (string) ($playerState['substance_label'] ?? 'Skooma'),
+                    'hours_left' => (string) ($playerState['hours_left'] ?? 0),
+                ]);
+                if ($npcStage >= 3) {
+                    $lines[] = 'Seeing them high sharpens your own craving — you cannot help eyeing whether they have a spare bottle.';
+                }
+            }
+        }
+
+        return $lines;
     }
 
     /**
@@ -645,9 +827,185 @@ final class SharmatOStimPlugin implements PluginInterface
             self::EVENT_FERTILITY_BABY_STRESS => $this->fertilityTracker->recordBabyStress($context, $payload->event, $nowUnix),
             self::EVENT_FERTILITY_BABY_LOSS => $this->fertilityTracker->recordBabyLoss($context, $payload->event, $nowUnix),
             self::EVENT_FERTILITY_TRAGEDY => $this->fertilityTracker->recordTragedy($context, $payload->event, $nowUnix),
+            'npc.action', 'player.action' => $this->handleSubstanceContextEvent(
+                $context,
+                $eventType,
+                is_array($payload->event['payload'] ?? null) ? $payload->event['payload'] : [],
+                is_array($payload->event['characters_present'] ?? null)
+                    ? $payload->event['characters_present']
+                    : (is_array($payload->event['characters'] ?? null) ? $payload->event['characters'] : []),
+                (int) ($payload->event['gamets'] ?? 0),
+                $nowUnix,
+            ),
             default => null,
         };
 
         return $payload;
+    }
+
+    /**
+     * Deferred handler for stored context events (catches consume_item and death/resurrection).
+     */
+    public function onGameEventRecorded(PluginContext $context, GameEventRecordedEvent $event, int $nowUnix = 0): void
+    {
+        if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+            return;
+        }
+        if ($event->eventType !== 'npc.action' && $event->eventType !== 'player.action') {
+            return;
+        }
+        $this->handleSubstanceContextEvent(
+            $context,
+            $event->eventType,
+            $event->payload,
+            $event->charactersPresent,
+            $event->gamets,
+            $nowUnix,
+        );
+    }
+
+    /**
+     * Deferred handler for core consume action receipts.
+     */
+    public function onCoreActionCompleted(PluginContext $context, CoreActionCompletedEvent $event, int $nowUnix = 0): void
+    {
+        if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+            return;
+        }
+        if ($event->action !== 'consume' || $event->outcome !== 'applied') {
+            return;
+        }
+        $cid = $event->characterId ?? 0;
+        if ($cid <= 0) {
+            return;
+        }
+        $consume = is_array($event->result['consume'] ?? null) ? $event->result['consume'] : [];
+        $baseRid = is_string($consume['base_rid'] ?? null) ? $consume['base_rid'] : null;
+        $basePlugin = is_string($consume['base_plugin'] ?? null) ? $consume['base_plugin'] : null;
+        $itemName = is_string($consume['item_name'] ?? null)
+            ? $consume['item_name']
+            : (is_string($event->result['item_name'] ?? null) ? $event->result['item_name'] : null);
+
+        $classified = SkoomaPromptStore::classifyItem(
+            $itemName,
+            $baseRid,
+            $basePlugin,
+            $this->skoomaPrompts->getMatchTerms($context),
+        );
+        if ($classified === null) {
+            return;
+        }
+
+        $actorName = '';
+        try {
+            $npc = $context->core()->npcs()->get($cid);
+            if (is_array($npc) && is_string($npc['name'] ?? null)) {
+                $actorName = trim($npc['name']);
+            }
+        } catch (Throwable) {
+            // Leave blank if NPC lookup is unavailable outside live DB.
+        }
+        if (SentimentGate::isProtectedMinorName($actorName)) {
+            return;
+        }
+        $this->skoomaTracker->recordDose($context, $cid, $actorName, false, $classified, 0, $nowUnix);
+    }
+
+    /**
+     * Processes npc.action / player.action payloads for consume_item and death/resurrection.
+     *
+     * @param array<string, mixed> $evPayload
+     * @param array<int, mixed> $characters
+     */
+    private function handleSubstanceContextEvent(
+        PluginContext $context,
+        string $eventType,
+        array $evPayload,
+        array $characters,
+        int $gamets,
+        int $nowUnix = 0,
+    ): void {
+        if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+            return;
+        }
+        $action = strtolower(trim((string) ($evPayload['action'] ?? '')));
+        if ($action === '') {
+            return;
+        }
+        $isPlayerEvent = $eventType === 'player.action';
+
+        // Death / resurrection sobers the actor cleanly.
+        if (in_array($action, ['died', 'resurrected', 'killed'], true)) {
+            if ($isPlayerEvent) {
+                $this->skoomaTracker->soberActor($context, 0, 'Player', true);
+                return;
+            }
+            $targetRole = $action === 'killed' ? 'victim' : 'actor';
+            foreach ($characters as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $role = strtolower(trim((string) ($entry['role'] ?? '')));
+                if ($role !== '' && $role !== $targetRole) {
+                    continue;
+                }
+                if (!empty($entry['player'])) {
+                    $this->skoomaTracker->soberActor($context, 0, 'Player', true);
+                } else {
+                    $cid = (int) ($entry['character_id'] ?? 0);
+                    $nm = trim((string) ($entry['name'] ?? ''));
+                    if ($cid > 0 || $nm !== '') {
+                        $this->skoomaTracker->soberActor($context, $cid, $nm, false);
+                    }
+                }
+            }
+            return;
+        }
+
+        if ($action !== 'consume_item') {
+            return;
+        }
+
+        $itemName = is_string($evPayload['item_name'] ?? null) ? $evPayload['item_name'] : null;
+        $baseRid = is_string($evPayload['base_rid'] ?? null) ? $evPayload['base_rid'] : null;
+        $basePlugin = is_string($evPayload['base_plugin'] ?? null) ? $evPayload['base_plugin'] : null;
+
+        $classified = SkoomaPromptStore::classifyItem(
+            $itemName,
+            $baseRid,
+            $basePlugin,
+            $this->skoomaPrompts->getMatchTerms($context),
+        );
+        if ($classified === null) {
+            return;
+        }
+
+        if ($isPlayerEvent) {
+            $this->skoomaTracker->recordDose($context, 0, 'Player', true, $classified, $gamets, $nowUnix);
+            return;
+        }
+
+        foreach ($characters as $entry) {
+            if (!is_array($entry)) {
+                continue;
+            }
+            $role = strtolower(trim((string) ($entry['role'] ?? '')));
+            if ($role !== '' && $role !== 'actor') {
+                continue;
+            }
+            if (!empty($entry['player'])) {
+                $this->skoomaTracker->recordDose($context, 0, 'Player', true, $classified, $gamets, $nowUnix);
+                return;
+            }
+            $cid = (int) ($entry['character_id'] ?? 0);
+            $nm = trim((string) ($entry['name'] ?? ''));
+            if (SentimentGate::isProtectedMinorName($nm)) {
+                return;
+            }
+            if ($cid > 0 || $nm !== '') {
+                $this->skoomaTracker->recordDose($context, $cid, $nm, false, $classified, $gamets, $nowUnix);
+                return;
+            }
+        }
     }
 }

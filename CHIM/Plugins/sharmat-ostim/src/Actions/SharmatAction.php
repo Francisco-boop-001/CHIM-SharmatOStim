@@ -21,6 +21,8 @@ use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
+use SharmatOStim\SkoomaTracker;
+use Throwable;
 
 final class SharmatAction implements ActionProvider
 {
@@ -43,6 +45,7 @@ final class SharmatAction implements ActionProvider
         private readonly ?IntimacyProfileStore $profileStore = null,
         private readonly ?IntimacyMemory $intimacyMemory = null,
         private readonly bool $isDirectionAction = false,
+        private readonly ?SkoomaTracker $skoomaTracker = null,
     ) {
     }
 
@@ -79,6 +82,17 @@ final class SharmatAction implements ActionProvider
             ? $this->profileStore->get($this->pluginContext, $context->npcCharacterId)
             : null;
 
+        $skoomaStage = 0;
+        if ($this->skoomaTracker !== null && self::safeBoolSetting($this->pluginContext, 'skooma_enabled', false)) {
+            $skoomaState = $this->skoomaTracker->getActorState(
+                $this->pluginContext,
+                $context->npcCharacterId,
+                (string) ($context->npcName ?? ''),
+                $context->gamets,
+            );
+            $skoomaStage = is_array($skoomaState) ? (int) ($skoomaState['stage'] ?? 0) : 0;
+        }
+
         $thresholds = self::readThresholds($this->pluginContext);
         $allowed = $this->sentimentGate->allows(
             $this->sentimentCategory,
@@ -89,6 +103,7 @@ final class SharmatAction implements ActionProvider
             $thresholds,
             $profile,
             $this->wireName,
+            $skoomaStage,
         );
 
         return $allowed ? $this->descriptionText : null;
@@ -142,7 +157,9 @@ final class SharmatAction implements ActionProvider
      *   min_trust_anal: int,
      *   max_negative_block: int,
      *   open_mode: bool,
-     *   bold_mode: bool
+     *   bold_mode: bool,
+     *   skooma_affects_intimacy: bool,
+     *   skooma_addiction_bargain: bool
      * }
      */
     public static function readThresholds(PluginContext $context): array
@@ -157,7 +174,18 @@ final class SharmatAction implements ActionProvider
             'max_negative_block' => max(0, min(100, (int) $context->setting('max_negative_block'))),
             'open_mode' => (bool) $context->setting('open_mode'),
             'bold_mode' => (bool) $context->setting('bold_mode'),
+            'skooma_affects_intimacy' => self::safeBoolSetting($context, 'skooma_affects_intimacy', false),
+            'skooma_addiction_bargain' => self::safeBoolSetting($context, 'skooma_addiction_bargain', false),
         ];
+    }
+
+    private static function safeBoolSetting(PluginContext $context, string $key, bool $default): bool
+    {
+        try {
+            return (bool) $context->setting($key);
+        } catch (Throwable) {
+            return $default;
+        }
     }
 
     /**

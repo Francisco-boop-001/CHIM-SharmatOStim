@@ -79,6 +79,13 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
   </div>
   <div class="son-status" id="son-status" style="margin-bottom:8px;"></div>
 
+  <div class="son-card" id="son-skooma-card" style="display:none;border-color:#5a3b6e;background:#1d1629;">
+    <div class="son-head" style="margin-bottom:0;">
+      <div class="son-mem" id="son-skooma-strip"></div>
+      <button type="button" class="son-btn son-btn-sm" id="son-skooma-sober-btn">Sober Up</button>
+    </div>
+  </div>
+
   <div class="son-card" id="son-mem-card" style="display:none;">
     <div class="son-mem" id="son-mem-strip"></div>
   </div>
@@ -292,6 +299,17 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     updateBadge(data.profile ? data.profile.source : null);
     applyProfile(data.profile || data.defaults || {});
 
+    if (data.skooma && Number(data.skooma.stage || 0) > 0) {
+      const sk = data.skooma;
+      $('son-skooma-card').style.display = 'block';
+      $('son-skooma-strip').innerHTML = `<span>Substance: <strong>${sk.substance_label || 'Skooma'}</strong></span>`
+        + `<span>Stage: <strong>L${sk.stage} (${sk.stage_label || ''})</strong></span>`
+        + `<span>Left: <strong>${sk.hours_left ?? 0}h</strong></span>`
+        + (sk.addicted ? '<span class="son-badge ai">Addicted</span>' : '');
+    } else {
+      $('son-skooma-card').style.display = 'none';
+    }
+
     if (data.memory) {
       $('son-mem-card').style.display = 'block';
       $('son-mem-strip').innerHTML = `<span>Scenes: <strong>${data.memory.scene_count || 0}</strong></span>`
@@ -342,6 +360,18 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     });
     const data = await res.json();
     if (data.ok) { updateBadge(null); setStatus('Profile cleared.', 'ok'); }
+  });
+
+  $('son-skooma-sober-btn').addEventListener('click', async () => {
+    const res = await fetch(`${API}?action=skooma_actor_action`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'sober', is_player: false, character_id: CID }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      $('son-skooma-card').style.display = 'none';
+      setStatus('Cleared Skooma / substance state for this NPC.', 'ok');
+    }
   });
 
   load();

@@ -14,6 +14,8 @@ use SharmatOStim\IntimacyProfileGenerator;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneCatalog;
 use SharmatOStim\SceneImportParser;
+use SharmatOStim\SkoomaPromptStore;
+use SharmatOStim\SkoomaTracker;
 
 $catalog = new SceneCatalog();
 $fertilityTracker = new FertilityTracker();
@@ -22,6 +24,8 @@ $lineageReader = new FertilityLineageReader();
 $profileStore = new IntimacyProfileStore();
 $intimacyMemory = new IntimacyMemory();
 $profileGenerator = new IntimacyProfileGenerator($profileStore);
+$skoomaTracker = new SkoomaTracker();
+$skoomaPrompts = new SkoomaPromptStore();
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
 $method = strtoupper($web->method());
 
@@ -133,6 +137,7 @@ try {
             'profile' => $profileStore->get($context, $cid),
             'defaults' => IntimacyProfileStore::defaults(),
             'memory' => $intimacyMemory->findForActor($context, $cid, $name),
+            'skooma' => $skoomaTracker->getActorState($context, $cid, $name),
             'tag_banks' => $profileStore->getTagBanks($context),
             'enums' => [
                 'speak_styles' => IntimacyProfileStore::SPEAK_STYLES,
@@ -150,6 +155,31 @@ try {
 
     if ($action === 'kink_tags_get' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'tag_banks' => $profileStore->getTagBanks($context)]);
+        return;
+    }
+
+    if ($action === 'skooma_state' && $method === 'GET') {
+        $sendJson(200, [
+            'ok' => true,
+            'actors' => $skoomaTracker->allActors($context),
+            'tts_fx_enabled' => (bool) $context->setting('skooma_tts_fx_enabled'),
+            'tempo' => [
+                1 => (float) $context->setting('skooma_tts_tempo_1'),
+                2 => (float) $context->setting('skooma_tts_tempo_2'),
+                3 => (float) $context->setting('skooma_tts_tempo_3'),
+            ],
+        ]);
+        return;
+    }
+
+    if ($action === 'skooma_prompts' && $method === 'GET') {
+        $sendJson(200, [
+            'ok' => true,
+            'prompts' => $skoomaPrompts->getAll($context),
+            'defaults' => SkoomaPromptStore::defaults(),
+            'match_terms' => $skoomaPrompts->getMatchTerms($context),
+            'default_match_terms' => SkoomaPromptStore::defaultMatchTerms(),
+        ]);
         return;
     }
 
@@ -369,6 +399,73 @@ try {
             return;
         }
         $sendJson(200, ['ok' => true, 'tag_banks' => $profileStore->saveTagBanks($context, $body)]);
+        return;
+    }
+
+    if ($action === 'skooma_prompts_save' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Expected JSON body.']);
+            return;
+        }
+        if (!empty($body['reset'])) {
+            $saved = $skoomaPrompts->save($context, SkoomaPromptStore::defaults());
+            $terms = $skoomaPrompts->saveMatchTerms($context, SkoomaPromptStore::defaultMatchTerms());
+            $sendJson(200, ['ok' => true, 'prompts' => $saved, 'match_terms' => $terms]);
+            return;
+        }
+        $promptsIn = is_array($body['prompts'] ?? null) ? $body['prompts'] : $body;
+        $saved = $skoomaPrompts->save($context, $promptsIn);
+        $terms = array_key_exists('match_terms', $body) && is_array($body['match_terms'])
+            ? $skoomaPrompts->saveMatchTerms($context, $body['match_terms'])
+            : $skoomaPrompts->getMatchTerms($context);
+        $sendJson(200, ['ok' => true, 'prompts' => $saved, 'match_terms' => $terms]);
+        return;
+    }
+
+    if ($action === 'skooma_actor_action' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Expected JSON body.']);
+            return;
+        }
+        $op = strtolower(trim((string) ($body['op'] ?? 'set_stage')));
+        $isPlayer = (bool) ($body['is_player'] ?? false);
+        $cid = $isPlayer ? 0 : (int) ($body['character_id'] ?? 0);
+        $name = trim((string) ($body['name'] ?? ($isPlayer ? 'Player' : '')));
+        if (!$isPlayer && $cid <= 0 && $name === '') {
+            $sendJson(400, ['ok' => false, 'error' => 'Provide is_player=true or a valid character_id/name.']);
+            return;
+        }
+        if ($op === 'sober') {
+            $skoomaTracker->soberActor($context, $cid, $name, $isPlayer);
+            $sendJson(200, ['ok' => true, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
+        if ($op === 'dose') {
+            $itemName = trim((string) ($body['item_name'] ?? 'Skooma'));
+            $classified = SkoomaPromptStore::classifyItem(
+                $itemName,
+                is_string($body['base_rid'] ?? null) ? $body['base_rid'] : null,
+                is_string($body['base_plugin'] ?? null) ? $body['base_plugin'] : null,
+                $skoomaPrompts->getMatchTerms($context),
+            ) ?? ['kind' => 'skooma', 'label' => 'Skooma', 'potency' => 1, 'sap_haze' => false, 'mild' => false];
+            $state = $skoomaTracker->recordDose($context, $cid, $name, $isPlayer, $classified);
+            $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
+        $stage = (int) ($body['stage'] ?? 0);
+        $substance = trim((string) ($body['substance'] ?? 'skooma'));
+        $state = $skoomaTracker->setManualStage($context, $cid, $name, $isPlayer, $stage, $substance);
+        $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
         return;
     }
 
