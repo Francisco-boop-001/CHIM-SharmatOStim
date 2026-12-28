@@ -1,0 +1,349 @@
+<?php
+
+/**
+ * Native CHIM 4 NPC Editor tab ("npc_tab": "Intimacy").
+ * Loaded inside CHIM's NPC Editor iframe with ?character_id=<id>&chim_embed=1.
+ * Uses .plugin-web-page as its root so npc-editor.js auto-sizes the frame cleanly.
+ */
+declare(strict_types=1);
+
+$apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
+$charId = max(0, (int) ($_GET['character_id'] ?? 0));
+?>
+<div id="so-npc-tab" class="plugin-web-page so-npc-wrap" data-api="<?= $apiUrl ?>" data-cid="<?= $charId ?>">
+  <style>
+    .so-npc-wrap {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      color: #e6e8f0;
+      padding: 14px 16px 24px;
+      box-sizing: border-box;
+    }
+    .so-npc-wrap * { box-sizing: border-box; }
+    .son-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .son-title { margin: 0; font-size: 1.15rem; font-weight: 650; color: #f4f6fc; }
+    .son-meta { font-size: 0.8rem; color: #9aa4be; margin-top: 2px; }
+    .son-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: #262e45; color: #c7d1ec; }
+    .son-badge.ai { background: #362d5d; color: #d8c7ff; }
+    .son-badge.user { background: #234936; color: #9cebb9; }
+    .son-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .son-card { background: #171b27; border: 1px solid #2b3248; border-radius: 9px; padding: 12px 14px; margin-bottom: 12px; }
+    .son-card h4 { margin: 0 0 8px; font-size: 0.84rem; color: #d6dcf0; text-transform: uppercase; letter-spacing: 0.04em; }
+    .son-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
+    .son-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+    .son-field label { font-size: 0.77rem; color: #a5afc7; }
+    .son-input, .son-select, .son-textarea {
+      width: 100%; background: #10141f; border: 1px solid #303852; color: #edf0f7;
+      border-radius: 6px; padding: 6px 9px; font-size: 0.85rem; font-family: inherit;
+    }
+    .son-textarea { min-height: 76px; resize: vertical; }
+    .son-textarea-sm { min-height: 52px; }
+    .son-btn {
+      padding: 6px 12px; border-radius: 6px; border: 1px solid #3b4668; background: #232a3e;
+      color: #eef1f8; font-size: 0.82rem; font-weight: 500; cursor: pointer;
+    }
+    .son-btn:hover { background: #2d3650; }
+    .son-btn-primary { background: #4a63d8; border-color: #5b74e8; color: #fff; }
+    .son-btn-primary:hover { background: #5a73e6; }
+    .son-btn-ai { background: #6042a8; border-color: #7c5cd0; color: #fff; }
+    .son-btn-ai:hover { background: #6f50bc; }
+    .son-btn-danger { background: #4a2029; border-color: #7a2f3d; color: #ffd4dc; }
+    .son-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .son-chip {
+      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; border: 1px solid #343f5e;
+      background: #121725; color: #b5bfd8; cursor: pointer; user-select: none;
+    }
+    .son-chip.active { background: #4a63d8; border-color: #6b84f0; color: #fff; }
+    .son-chip.secret.active { background: #7b3b70; border-color: #b45ba4; color: #fff; }
+    .son-chip.limit.active { background: #7d2c36; border-color: #c24b5a; color: #ffe4e8; }
+    .son-mem { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.8rem; color: #b5bfd8; }
+    .son-mem strong { color: #eef2fc; }
+    .son-toggle { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; color: #e2e7f5; cursor: pointer; font-weight: 500; }
+    .son-subpanel { margin-top: 10px; padding-top: 10px; border-top: 1px solid #262e45; display: none; }
+    .son-subpanel.open { display: block; }
+    .son-status { font-size: 0.82rem; color: #a7b1ca; min-height: 1.1em; }
+    .son-status.ok { color: #7ce3a2; }
+    .son-status.err { color: #ff9ba9; }
+    .son-range { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; color: #b2bcd6; }
+  </style>
+
+  <div class="son-head">
+    <div>
+      <h3 class="son-title"><span id="son-name">Loading NPC...</span> <span id="son-source-badge" class="son-badge">Not Configured</span></h3>
+      <div class="son-meta" id="son-meta"></div>
+    </div>
+    <div class="son-row">
+      <button type="button" class="son-btn son-btn-ai" id="son-gen-btn">Generate with AI</button>
+      <button type="button" class="son-btn son-btn-primary" id="son-save-btn">Save Profile</button>
+      <button type="button" class="son-btn son-btn-danger" id="son-del-btn">Clear</button>
+    </div>
+  </div>
+  <div class="son-status" id="son-status" style="margin-bottom:8px;"></div>
+
+  <div class="son-card" id="son-mem-card" style="display:none;">
+    <div class="son-mem" id="son-mem-strip"></div>
+  </div>
+
+  <div class="son-card">
+    <h4>Voice, Identity &amp; Boundaries</h4>
+    <div class="son-grid">
+      <div class="son-field"><label>Speak Style</label><select id="son-speak-style" class="son-select"></select></div>
+      <div class="son-field"><label>Profanity Level</label><select id="son-profanity" class="son-select"></select></div>
+      <div class="son-field"><label>Orientation</label><select id="son-orientation" class="son-select"></select></div>
+      <div class="son-field"><label>Relationship Preference</label><select id="son-relpref" class="son-select"></select></div>
+      <div class="son-field"><label>Spousal Status</label><select id="son-spousal" class="son-select"></select></div>
+      <div class="son-field"><label>Privacy Preference</label><select id="son-privacy" class="son-select"></select></div>
+    </div>
+    <div class="son-grid">
+      <div class="son-field"><label>Spouse Name(s) (comma-separated)</label><input id="son-spouses" class="son-input" type="text" placeholder="e.g. Lydia"></div>
+      <div class="son-field"><label>Speak Style Notes</label><input id="son-style-notes" class="son-input" type="text" placeholder="e.g. Low voice, controlled until provoked"></div>
+      <div class="son-field"><label>Afterglow Style</label><input id="son-afterglow" class="son-input" type="text" placeholder="e.g. Lingers close and trades dry jokes"></div>
+    </div>
+    <div class="son-field">
+      <label>Sex Prompt (personality &amp; demeanor during intimate scenes)</label>
+      <textarea id="son-sex-prompt" class="son-textarea" placeholder="Describe how this NPC behaves, speaks, and reacts during intimacy..."></textarea>
+    </div>
+  </div>
+
+  <div class="son-card">
+    <div class="son-head" style="margin-bottom:6px;">
+      <h4 style="margin:0;">Normal Kinks</h4>
+      <div class="son-range">Unlock Desire/Affection ≥ <input id="son-norm-thresh" type="range" min="0" max="100" value="40"> <strong id="son-norm-thresh-val">40</strong></div>
+    </div>
+    <input id="son-norm-input" class="son-input" type="text" placeholder="Comma-separated preferences (e.g. outdoors, praise, teasing)">
+    <div class="son-chips" id="son-norm-chips"></div>
+  </div>
+
+  <div class="son-card">
+    <div class="son-head" style="margin-bottom:6px;">
+      <h4 style="margin:0;">Secret Kinks (High Trust Only)</h4>
+      <div class="son-range">Unlock Trust ≥ <input id="son-sec-thresh" type="range" min="0" max="100" value="75"> <strong id="son-sec-thresh-val">75</strong></div>
+    </div>
+    <input id="son-sec-input" class="son-input" type="text" placeholder="Hidden desires only revealed with deep trust">
+    <div class="son-chips" id="son-sec-chips"></div>
+  </div>
+
+  <div class="son-card">
+    <h4>Hard Limits (Enforced By Action Gates)</h4>
+    <input id="son-lim-input" class="son-input" type="text" placeholder="Comma-separated tokens (e.g. no_anal, no_threesome, no_public)">
+    <div class="son-chips" id="son-lim-chips"></div>
+  </div>
+
+  <div class="son-card">
+    <h4>Lifestyle &amp; Dynamic Toggles</h4>
+    <label class="son-toggle" style="margin-bottom:10px;"><input type="checkbox" id="son-is-bold"> Bold / Rapid Attraction (lower courtship threshold for this NPC)</label>
+
+    <div style="padding:8px 0; border-top:1px solid #262e45;">
+      <label class="son-toggle"><input type="checkbox" id="son-is-worker"> Adult Worker / Courtesan (offers intimate services for coin)</label>
+      <div class="son-subpanel" id="son-worker-panel">
+        <div class="son-grid">
+          <div class="son-field"><label>Type</label><select id="son-worker-type" class="son-select"></select></div>
+          <div class="son-field"><label>Gold Price</label><input id="son-worker-price" class="son-input" type="number" min="0" max="50000" value="150"></div>
+          <div class="son-field"><label>Motivation</label><input id="son-worker-mot" class="son-input" type="text" placeholder="e.g. paying tavern debts"></div>
+        </div>
+        <div class="son-field"><label>Service Notes</label><textarea id="son-worker-notes" class="son-textarea son-textarea-sm"></textarea></div>
+      </div>
+    </div>
+
+    <div style="padding-top:8px; border-top:1px solid #262e45;">
+      <label class="son-toggle"><input type="checkbox" id="son-is-bound"> Bound / Devoted Dynamic (attitude adapts to Love vs Resentment/Fear)</label>
+      <div class="son-subpanel" id="son-bound-panel">
+        <div class="son-grid">
+          <div class="son-field"><label>Speak Style</label><input id="son-b-style" class="son-input" type="text"></div>
+          <div class="son-field"><label>Scene Cues</label><input id="son-b-cues" class="son-input" type="text"></div>
+        </div>
+        <div class="son-grid">
+          <div class="son-field"><label>Climax — Eager (High Love)</label><input id="son-b-eager" class="son-input" type="text"></div>
+          <div class="son-field"><label>Climax — Neutral</label><input id="son-b-neutral" class="son-input" type="text"></div>
+          <div class="son-field"><label>Climax — Reluctant (High Resentment)</label><input id="son-b-reluctant" class="son-input" type="text"></div>
+        </div>
+        <div class="son-field"><label>Aftermath</label><input id="son-b-aftermath" class="son-input" type="text"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.getElementById('so-npc-tab');
+  if (!root) return;
+  const API = root.dataset.api;
+  const CID = Number(root.dataset.cid || 0);
+  const $ = (id) => document.getElementById(id);
+  let tagBanks = { normal: [], secret: [] };
+  let hardLimitBank = [];
+
+  const splitTags = (s) => String(s || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const setStatus = (msg, kind = '') => { const e = $('son-status'); e.textContent = msg; e.className = 'son-status' + (kind ? ' ' + kind : ''); };
+  const fillSelect = (id, opts) => { $(id).innerHTML = (opts || []).map((v) => `<option value="${v}">${v.replace(/_/g, ' ')}</option>`).join(''); };
+
+  function renderChipBank(containerId, inputId, bank, cls) {
+    const active = new Set(splitTags($(inputId).value));
+    $(containerId).innerHTML = bank.map((tag) => `<span class="son-chip ${cls} ${active.has(tag.toLowerCase()) ? 'active' : ''}" data-tag="${tag}">${tag}</span>`).join('');
+    $(containerId).querySelectorAll('.son-chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        const list = splitTags($(inputId).value);
+        const t = chip.dataset.tag.toLowerCase();
+        const idx = list.indexOf(t);
+        if (idx >= 0) list.splice(idx, 1); else list.push(t);
+        $(inputId).value = list.join(', ');
+        renderChipBank(containerId, inputId, bank, cls);
+      });
+    });
+  }
+
+  function applyProfile(p) {
+    $('son-speak-style').value = p.speak_style || 'passionate';
+    $('son-profanity').value = p.profanity_level || 'moderate';
+    $('son-orientation').value = p.orientation || 'bisexual';
+    $('son-relpref').value = p.relationship_pref || 'devoted';
+    $('son-spousal').value = p.spousal_status || 'single';
+    $('son-privacy').value = p.privacy_preference || 'discreet';
+    $('son-spouses').value = (p.spouse_names || []).join(', ');
+    $('son-style-notes').value = p.speak_style_notes || '';
+    $('son-afterglow').value = p.afterglow_style || '';
+    $('son-sex-prompt').value = p.sex_prompt || '';
+    $('son-norm-input').value = (p.normal_kinks || []).join(', ');
+    $('son-norm-thresh').value = p.normal_kinks_threshold ?? 40;
+    $('son-norm-thresh-val').textContent = $('son-norm-thresh').value;
+    $('son-sec-input').value = (p.secret_kinks || []).join(', ');
+    $('son-sec-thresh').value = p.secret_kinks_threshold ?? 75;
+    $('son-sec-thresh-val').textContent = $('son-sec-thresh').value;
+    $('son-lim-input').value = (p.hard_limits || []).join(', ');
+    $('son-is-bold').checked = !!p.is_bold;
+    $('son-is-worker').checked = !!p.is_worker;
+    $('son-worker-panel').classList.toggle('open', !!p.is_worker);
+    $('son-worker-type').value = p.worker_type || 'courtesan';
+    $('son-worker-price').value = p.worker_price_gold ?? 150;
+    $('son-worker-mot').value = p.worker_motivation || '';
+    $('son-worker-notes').value = p.worker_notes || '';
+    $('son-is-bound').checked = !!p.is_bound;
+    $('son-bound-panel').classList.toggle('open', !!p.is_bound);
+    $('son-b-style').value = p.bound_speak_style || '';
+    $('son-b-cues').value = p.bound_scene_cues || '';
+    $('son-b-eager').value = p.bound_climax_eager || '';
+    $('son-b-neutral').value = p.bound_climax_neutral || '';
+    $('son-b-reluctant').value = p.bound_climax_reluctant || '';
+    $('son-b-aftermath').value = p.bound_aftermath || '';
+
+    renderChipBank('son-norm-chips', 'son-norm-input', tagBanks.normal, '');
+    renderChipBank('son-sec-chips', 'son-sec-input', tagBanks.secret, 'secret');
+    renderChipBank('son-lim-chips', 'son-lim-input', hardLimitBank, 'limit');
+  }
+
+  function updateBadge(src) {
+    const b = $('son-source-badge');
+    if (src === 'ai') { b.textContent = 'AI Generated'; b.className = 'son-badge ai'; }
+    else if (src === 'user') { b.textContent = 'User Input'; b.className = 'son-badge user'; }
+    else { b.textContent = 'Not Configured'; b.className = 'son-badge'; }
+  }
+
+  function collectProfile() {
+    return {
+      speak_style: $('son-speak-style').value,
+      profanity_level: $('son-profanity').value,
+      orientation: $('son-orientation').value,
+      relationship_pref: $('son-relpref').value,
+      spousal_status: $('son-spousal').value,
+      privacy_preference: $('son-privacy').value,
+      spouse_names: $('son-spouses').value.split(',').map((s) => s.trim()).filter(Boolean),
+      speak_style_notes: $('son-style-notes').value.trim(),
+      afterglow_style: $('son-afterglow').value.trim(),
+      sex_prompt: $('son-sex-prompt').value.trim(),
+      normal_kinks: splitTags($('son-norm-input').value),
+      normal_kinks_threshold: Number($('son-norm-thresh').value),
+      secret_kinks: splitTags($('son-sec-input').value),
+      secret_kinks_threshold: Number($('son-sec-thresh').value),
+      hard_limits: splitTags($('son-lim-input').value),
+      is_bold: $('son-is-bold').checked,
+      is_worker: $('son-is-worker').checked,
+      worker_type: $('son-worker-type').value,
+      worker_price_gold: Number($('son-worker-price').value || 0),
+      worker_motivation: $('son-worker-mot').value.trim(),
+      worker_notes: $('son-worker-notes').value.trim(),
+      is_bound: $('son-is-bound').checked,
+      bound_speak_style: $('son-b-style').value.trim(),
+      bound_scene_cues: $('son-b-cues').value.trim(),
+      bound_climax_eager: $('son-b-eager').value.trim(),
+      bound_climax_neutral: $('son-b-neutral').value.trim(),
+      bound_climax_reluctant: $('son-b-reluctant').value.trim(),
+      bound_aftermath: $('son-b-aftermath').value.trim(),
+    };
+  }
+
+  async function load() {
+    if (!CID) { setStatus('Missing character_id.', 'err'); return; }
+    const res = await fetch(`${API}?action=npc_get&character_id=${CID}`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok) { setStatus(data.error || 'Failed to load.', 'err'); return; }
+    const e = data.enums || {};
+    fillSelect('son-speak-style', e.speak_styles);
+    fillSelect('son-profanity', e.profanity_levels);
+    fillSelect('son-orientation', e.orientations);
+    fillSelect('son-relpref', e.relationship_prefs);
+    fillSelect('son-spousal', e.spousal_statuses);
+    fillSelect('son-privacy', e.privacy_prefs);
+    fillSelect('son-worker-type', e.worker_types);
+    tagBanks = data.tag_banks || { normal: [], secret: [] };
+    hardLimitBank = e.hard_limits || [];
+
+    const npc = data.npc || {};
+    $('son-name').textContent = npc.name || ('Character #' + CID);
+    $('son-meta').textContent = [npc.race, npc.gender, npc.occupation].filter(Boolean).join(' · ');
+    updateBadge(data.profile ? data.profile.source : null);
+    applyProfile(data.profile || data.defaults || {});
+
+    if (data.memory) {
+      $('son-mem-card').style.display = 'block';
+      $('son-mem-strip').innerHTML = `<span>Scenes: <strong>${data.memory.scene_count || 0}</strong></span>`
+        + `<span>Climaxes: <strong>${data.memory.climax_count || 0}</strong></span>`
+        + `<span>Last scene: <strong>${data.memory.last_scene_name || '—'}</strong></span>`;
+    }
+  }
+
+  $('son-norm-thresh').addEventListener('input', (e) => { $('son-norm-thresh-val').textContent = e.target.value; });
+  $('son-sec-thresh').addEventListener('input', (e) => { $('son-sec-thresh-val').textContent = e.target.value; });
+  $('son-is-worker').addEventListener('change', (e) => { $('son-worker-panel').classList.toggle('open', e.target.checked); });
+  $('son-is-bound').addEventListener('change', (e) => { $('son-bound-panel').classList.toggle('open', e.target.checked); });
+  $('son-norm-input').addEventListener('input', () => renderChipBank('son-norm-chips', 'son-norm-input', tagBanks.normal, ''));
+  $('son-sec-input').addEventListener('input', () => renderChipBank('son-sec-chips', 'son-sec-input', tagBanks.secret, 'secret'));
+  $('son-lim-input').addEventListener('input', () => renderChipBank('son-lim-chips', 'son-lim-input', hardLimitBank, 'limit'));
+
+  $('son-save-btn').addEventListener('click', async () => {
+    setStatus('Saving...');
+    const res = await fetch(`${API}?action=npc_save`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ character_id: CID, profile: collectProfile() }),
+    });
+    const data = await res.json();
+    if (!data.ok) { setStatus(data.error || 'Save failed.', 'err'); return; }
+    updateBadge('user');
+    applyProfile(data.profile);
+    setStatus('Saved as User Input (protected from auto-overwrite).', 'ok');
+  });
+
+  $('son-gen-btn').addEventListener('click', async () => {
+    setStatus('Generating intimacy profile with LLM...');
+    const res = await fetch(`${API}?action=npc_generate`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ character_id: CID, force: true }),
+    });
+    const data = await res.json();
+    if (!data.ok) { setStatus(data.error || 'Generation failed.', 'err'); return; }
+    updateBadge('ai');
+    applyProfile(data.profile);
+    setStatus('Generated AI profile. Edit anything and click Save Profile to lock it as User Input.', 'ok');
+  });
+
+  $('son-del-btn').addEventListener('click', async () => {
+    if (!confirm('Clear intimacy profile for this NPC?')) return;
+    const res = await fetch(`${API}?action=npc_delete`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ character_id: CID }),
+    });
+    const data = await res.json();
+    if (data.ok) { updateBadge(null); setStatus('Profile cleared.', 'ok'); }
+  });
+
+  load();
+})();
+</script>

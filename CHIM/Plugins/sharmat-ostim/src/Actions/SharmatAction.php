@@ -17,6 +17,8 @@ use Chim\Managers\PluginManager\Api\ActionOutcome;
 use Chim\Managers\PluginManager\Api\ActionProvider;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
+use SharmatOStim\IntimacyMemory;
+use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 
@@ -38,6 +40,9 @@ final class SharmatAction implements ActionProvider
         private readonly bool $inSceneOnly = false,
         private readonly bool $outOfSceneOnly = true,
         private readonly bool $supportsConfirmation = false,
+        private readonly ?IntimacyProfileStore $profileStore = null,
+        private readonly ?IntimacyMemory $intimacyMemory = null,
+        private readonly bool $isDirectionAction = false,
     ) {
     }
 
@@ -66,6 +71,13 @@ final class SharmatAction implements ActionProvider
         if ($this->outOfSceneOnly && $inScene) {
             return null;
         }
+        if ($this->isDirectionAction && !(bool) $this->pluginContext->setting('allow_in_scene_direction')) {
+            return null;
+        }
+
+        $profile = ($this->profileStore !== null && (bool) $this->pluginContext->setting('intimacy_profiles_enabled'))
+            ? $this->profileStore->get($this->pluginContext, $context->npcCharacterId)
+            : null;
 
         $thresholds = self::readThresholds($this->pluginContext);
         $allowed = $this->sentimentGate->allows(
@@ -75,6 +87,8 @@ final class SharmatAction implements ActionProvider
             $context->npcName,
             $context->gamets,
             $thresholds,
+            $profile,
+            $this->wireName,
         );
 
         return $allowed ? $this->descriptionText : null;
@@ -90,16 +104,21 @@ final class SharmatAction implements ActionProvider
         if (!$this->isGameBacked) {
             // Server-only RefuseSex action keeps the LLM's spoken refusal line untouched.
             $reason = self::truncateUtf8((string) ($call->arguments['reason'] ?? 'declined'), ActionOutcome::MAX_VALUE_BYTES);
+            $finalReason = $reason !== '' ? $reason : 'declined';
+            if ($this->intimacyMemory !== null) {
+                $this->intimacyMemory->recordRefusal($this->pluginContext, 0, '', $finalReason);
+            }
             return ActionOutcome::accepted(null, [
                 'refused' => true,
-                'reason' => $reason !== '' ? $reason : 'declined',
+                'reason' => $finalReason,
             ]);
         }
 
         // Avoid repeating keys already present in $call->arguments (HostRegistrar merges $call->arguments + $outcome->data).
-        $data = [
-            'act' => self::truncateUtf8($this->actKey, ActionOutcome::MAX_VALUE_BYTES),
-        ];
+        $data = [];
+        if (!array_key_exists('act', $call->arguments)) {
+            $data['act'] = self::truncateUtf8($this->actKey, ActionOutcome::MAX_VALUE_BYTES);
+        }
 
         if (isset($call->arguments['target']) && is_string($call->arguments['target']) && trim($call->arguments['target']) !== '') {
             $data['target_name'] = self::truncateUtf8(trim($call->arguments['target']), ActionOutcome::MAX_VALUE_BYTES);
@@ -112,7 +131,7 @@ final class SharmatAction implements ActionProvider
     }
 
     /**
-     * Reads sentiment gating thresholds from plugin settings.
+     * Reads sentiment gating thresholds and world-mode flags from plugin settings.
      *
      * @return array{
      *   use_sentiments: bool,
@@ -121,7 +140,9 @@ final class SharmatAction implements ActionProvider
      *   min_affection_kiss: int,
      *   min_desire_sex: int,
      *   min_trust_anal: int,
-     *   max_negative_block: int
+     *   max_negative_block: int,
+     *   open_mode: bool,
+     *   bold_mode: bool
      * }
      */
     public static function readThresholds(PluginContext $context): array
@@ -134,6 +155,8 @@ final class SharmatAction implements ActionProvider
             'min_desire_sex' => max(0, min(100, (int) $context->setting('min_desire_sex'))),
             'min_trust_anal' => max(0, min(100, (int) $context->setting('min_trust_anal'))),
             'max_negative_block' => max(0, min(100, (int) $context->setting('max_negative_block'))),
+            'open_mode' => (bool) $context->setting('open_mode'),
+            'bold_mode' => (bool) $context->setting('bold_mode'),
         ];
     }
 

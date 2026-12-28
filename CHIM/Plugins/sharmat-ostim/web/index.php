@@ -148,8 +148,8 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
 
   <div class="so-head">
     <div>
-      <h2 class="so-title">ShARMAT OStim &amp; Fertility</h2>
-      <p class="so-sub">Manage OStim scene descriptions and Fertility Mode Reloaded / FMR NG state &amp; prompt templates.</p>
+      <h2 class="so-title">ShARMAT OStim, Profiles &amp; Fertility</h2>
+      <p class="so-sub">Manage OStim scene descriptions, per-NPC sexual personalities &amp; kinks, and Fertility Mode Reloaded / FMR NG state.</p>
     </div>
     <div class="so-row">
       <a class="so-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export Scenes JSON</a>
@@ -158,6 +158,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
 
   <div class="so-tabs">
     <button type="button" class="so-tab active" data-tab="scenes">OStim Scenes</button>
+    <button type="button" class="so-tab" data-tab="profiles">NPC Profiles</button>
     <button type="button" class="so-tab" data-tab="fertility">Fertility &amp; Pregnancy</button>
   </div>
 
@@ -267,7 +268,82 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
     </div>
   </div>
 
-  <!-- ==================== TAB 2: FERTILITY & PREGNANCY ==================== -->
+  <!-- ==================== TAB 2: NPC PROFILES ==================== -->
+  <div id="so-panel-profiles" class="so-panel">
+    <div class="so-stats">
+      <div class="so-stat"><div class="so-stat-val" id="np-stat-listed">—</div><div class="so-stat-lbl">Listed NPCs</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="np-stat-cfg">—</div><div class="so-stat-lbl">Configured</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="np-stat-ai">—</div><div class="so-stat-lbl">AI Generated</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="np-stat-user">—</div><div class="so-stat-lbl">User Input</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="np-stat-miss">—</div><div class="so-stat-lbl">Missing Profile</div></div>
+    </div>
+
+    <div class="so-card">
+      <div class="so-head" style="margin-bottom:10px;">
+        <h3 style="margin:0;">Per-NPC Intimacy Profiles</h3>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-primary" id="np-batch-btn">Batch Generate Missing</button>
+          <button type="button" class="so-btn" id="np-refresh-btn">Refresh</button>
+        </div>
+      </div>
+      <div class="so-row" style="margin-bottom:10px;">
+        <input id="np-search" class="so-input" style="flex:1; min-width:220px;" type="text" placeholder="Search CHIM NPCs by name...">
+        <select id="np-filter" class="so-select" style="width:auto; min-width:160px;">
+          <option value="all">All NPCs</option>
+          <option value="configured">Configured Only</option>
+          <option value="ai">AI Generated</option>
+          <option value="user">User Input</option>
+          <option value="missing">Missing Profile</option>
+        </select>
+      </div>
+      <div class="so-progress-wrap" id="np-progress-wrap"><div class="so-progress-bar" id="np-progress-bar"></div></div>
+      <div class="so-status" id="np-status"></div>
+      <div class="so-table-wrap" style="margin-top:8px;">
+        <table class="so-table">
+          <thead>
+            <tr>
+              <th>NPC</th>
+              <th style="width:130px;">Source</th>
+              <th style="width:140px;">Speak Style</th>
+              <th style="width:120px;">Orientation</th>
+              <th style="width:150px;">Kinks / Roles</th>
+              <th style="width:160px;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="np-tbody">
+            <tr><td colspan="6" style="color:#959eb8;">Open this tab to load NPC profiles.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="so-card" id="np-editor-card" style="display:none; padding:0; overflow:hidden;">
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 14px; background:#141824; border-bottom:1px solid #2b3248;">
+        <strong id="np-editor-title">Editing NPC</strong>
+        <button type="button" class="so-btn so-btn-sm" id="np-editor-close">Close Editor</button>
+      </div>
+      <iframe id="np-editor-frame" style="width:100%; height:780px; border:0; background:#111520;"></iframe>
+    </div>
+
+    <div class="so-card">
+      <h3>Global Quick-Add Kink Tag Banks</h3>
+      <p class="so-note" style="margin-top:0;">Comma-separated chips shown on every NPC's <strong>Intimacy</strong> tab and suggested to the LLM generator.</p>
+      <div class="so-field">
+        <label for="np-bank-normal">Normal Kink Chips</label>
+        <input id="np-bank-normal" class="so-input" type="text">
+      </div>
+      <div class="so-field">
+        <label for="np-bank-secret">Secret Kink Chips</label>
+        <input id="np-bank-secret" class="so-input" type="text">
+      </div>
+      <div class="so-row">
+        <button type="button" class="so-btn so-btn-primary" id="np-bank-save">Save Tag Banks</button>
+        <span class="so-status" id="np-bank-status" style="margin-top:0;"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TAB 3: FERTILITY & PREGNANCY ==================== -->
   <div id="so-panel-fertility" class="so-panel">
     <div class="so-card">
       <div class="so-head" style="margin-bottom:10px;">
@@ -320,7 +396,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
   const root = document.getElementById('sharmat-scenes-app');
   if (!root) return;
   const API = root.dataset.api;
-  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false };
+  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false, profilesLoaded: false, npcItems: [] };
   const $ = (id) => document.getElementById(id);
 
   function esc(v) {
@@ -341,6 +417,9 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
       document.querySelectorAll('.so-panel').forEach((p) => p.classList.toggle('active', p.id === 'so-panel-' + target));
       if (target === 'fertility' && !state.fertLoaded) {
         loadFertility();
+      } else if (target === 'profiles' && !state.profilesLoaded) {
+        loadNpcProfiles();
+        loadTagBanks();
       }
     });
   });
@@ -635,6 +714,139 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
   });
   $('so-prev').addEventListener('click', () => loadList(Math.max(1, state.page - 1)));
   $('so-next').addEventListener('click', () => loadList(Math.min(state.pages, state.page + 1)));
+
+  // ---- NPC Profiles ----
+  const splitTags = (s) => String(s || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+
+  async function loadTagBanks() {
+    const res = await fetch(`${API}?action=kink_tags_get`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (data.ok && data.tag_banks) {
+      $('np-bank-normal').value = (data.tag_banks.normal || []).join(', ');
+      $('np-bank-secret').value = (data.tag_banks.secret || []).join(', ');
+    }
+  }
+
+  async function loadNpcProfiles() {
+    state.profilesLoaded = true;
+    const params = new URLSearchParams({
+      action: 'npc_list',
+      q: $('np-search').value.trim(),
+      filter: $('np-filter').value,
+      limit: '200',
+    });
+    const res = await fetch(`${API}?${params.toString()}`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok) {
+      $('np-tbody').innerHTML = `<tr><td colspan="6" style="color:#ff9ba9;">${esc(data.error || 'Failed to load NPCs.')}</td></tr>`;
+      return;
+    }
+    state.npcItems = data.items || [];
+    const st = data.stats || {};
+    $('np-stat-listed').textContent = String(st.listed ?? 0);
+    $('np-stat-cfg').textContent = String(st.configured ?? 0);
+    $('np-stat-ai').textContent = String(st.ai ?? 0);
+    $('np-stat-user').textContent = String(st.user ?? 0);
+    $('np-stat-miss').textContent = String(st.missing ?? 0);
+
+    if (!state.npcItems.length) {
+      $('np-tbody').innerHTML = '<tr><td colspan="6" style="color:#959eb8;">No NPCs match the current filter.</td></tr>';
+      return;
+    }
+    $('np-tbody').innerHTML = state.npcItems.map((n) => {
+      const srcBadge = n.source === 'ai' ? '<span class="so-badge imported_map">AI Generated</span>'
+        : n.source === 'user' ? '<span class="so-badge custom">User Input</span>'
+        : '<span class="so-badge">Missing</span>';
+      const roles = [
+        n.normal_kink_count || n.secret_kink_count ? `${n.normal_kink_count}/${n.secret_kink_count} kinks` : '',
+        n.is_bold ? 'Bold' : '',
+        n.is_worker ? 'Worker' : '',
+        n.is_bound ? 'Bound' : '',
+      ].filter(Boolean).join(' · ');
+      return `<tr>
+        <td>${esc(n.name)}</td>
+        <td>${srcBadge}</td>
+        <td>${esc(n.speak_style || '—')}</td>
+        <td>${esc(n.orientation || '—')}</td>
+        <td>${esc(roles || '—')}</td>
+        <td>
+          <div class="so-row" style="gap:6px;">
+            <button type="button" class="so-btn so-btn-sm" data-np-edit="${n.character_id}" data-np-name="${esc(n.name)}">Edit</button>
+            <button type="button" class="so-btn so-btn-sm" data-np-gen="${n.character_id}" data-np-name="${esc(n.name)}">AI Gen</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  $('np-refresh-btn').addEventListener('click', loadNpcProfiles);
+  let npTimer = null;
+  $('np-search').addEventListener('input', () => { clearTimeout(npTimer); npTimer = setTimeout(loadNpcProfiles, 220); });
+  $('np-filter').addEventListener('change', loadNpcProfiles);
+  $('np-editor-close').addEventListener('click', () => { $('np-editor-card').style.display = 'none'; loadNpcProfiles(); });
+
+  $('np-tbody').addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-np-edit]');
+    if (editBtn) {
+      const cid = editBtn.dataset.npEdit;
+      const base = API.replace(/api\.php$/, 'npc.php');
+      $('np-editor-title').textContent = `Intimacy Profile — ${editBtn.dataset.npName}`;
+      $('np-editor-frame').src = `${base}?character_id=${encodeURIComponent(cid)}&chim_embed=1`;
+      $('np-editor-card').style.display = 'block';
+      $('np-editor-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const genBtn = e.target.closest('[data-np-gen]');
+    if (genBtn) {
+      const cid = Number(genBtn.dataset.npGen);
+      setStatus('np-status', `Generating profile for ${genBtn.dataset.npName}...`);
+      const res = await fetch(`${API}?action=npc_generate`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character_id: cid, force: true }),
+      });
+      const data = await res.json();
+      setStatus('np-status', data.ok ? `Generated AI profile for ${genBtn.dataset.npName}.` : `${genBtn.dataset.npName}: ${data.error || data.status}`, data.ok ? 'ok' : 'err');
+      loadNpcProfiles();
+    }
+  });
+
+  $('np-batch-btn').addEventListener('click', async () => {
+    const missing = state.npcItems.filter((n) => !n.has_profile);
+    if (!missing.length) {
+      setStatus('np-status', 'No missing profiles in the current list.', 'ok');
+      return;
+    }
+    if (!confirm(`Generate AI intimacy profiles for ${missing.length} NPC(s) without one? (Minors and manual profiles are always skipped.)`)) return;
+    $('np-progress-wrap').style.display = 'block';
+    let ok = 0, skipped = 0, failed = 0;
+    for (let i = 0; i < missing.length; i++) {
+      const npc = missing[i];
+      $('np-progress-bar').style.width = (((i + 1) / missing.length) * 100) + '%';
+      setStatus('np-status', `Generating ${i + 1}/${missing.length}: ${npc.name}...`);
+      const res = await fetch(`${API}?action=npc_generate`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character_id: npc.character_id, force: false }),
+      });
+      const data = await res.json();
+      if (data.status === 'generated') ok++;
+      else if (data.status === 'blocked_minor' || data.status === 'exists' || data.status === 'protected_user') skipped++;
+      else failed++;
+    }
+    setStatus('np-status', `Batch done — ${ok} generated, ${skipped} skipped, ${failed} failed.`, failed === 0 ? 'ok' : 'err');
+    await loadNpcProfiles();
+  });
+
+  $('np-bank-save').addEventListener('click', async () => {
+    const res = await fetch(`${API}?action=kink_tags_save`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        normal: splitTags($('np-bank-normal').value),
+        secret: splitTags($('np-bank-secret').value),
+      }),
+    });
+    const data = await res.json();
+    setStatus('np-bank-status', data.ok ? 'Global kink tag banks saved.' : (data.error || 'Save failed.'), data.ok ? 'ok' : 'err');
+  });
 
   // ---- Fertility & Pregnancy ----
   const PROMPT_GROUPS = [

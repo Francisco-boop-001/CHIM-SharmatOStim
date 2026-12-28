@@ -9,6 +9,9 @@ declare(strict_types=1);
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityPromptStore;
 use SharmatOStim\FertilityTracker;
+use SharmatOStim\IntimacyMemory;
+use SharmatOStim\IntimacyProfileGenerator;
+use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneCatalog;
 use SharmatOStim\SceneImportParser;
 
@@ -16,6 +19,9 @@ $catalog = new SceneCatalog();
 $fertilityTracker = new FertilityTracker();
 $fertilityPrompts = new FertilityPromptStore();
 $lineageReader = new FertilityLineageReader();
+$profileStore = new IntimacyProfileStore();
+$intimacyMemory = new IntimacyMemory();
+$profileGenerator = new IntimacyProfileGenerator($profileStore);
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
 $method = strtoupper($web->method());
 
@@ -47,6 +53,103 @@ try {
             'prompts' => $fertilityPrompts->getAll($context),
             'defaults' => FertilityPromptStore::defaults(),
         ]);
+        return;
+    }
+
+    if ($action === 'npc_list' && $method === 'GET') {
+        $q = trim((string) ($_GET['q'] ?? ''));
+        $filter = strtolower(trim((string) ($_GET['filter'] ?? 'all')));
+        $limit = max(1, min(300, (int) ($_GET['limit'] ?? 200)));
+        $offset = max(0, (int) ($_GET['offset'] ?? 0));
+        $npcs = $context->core()->npcs()->list($q, $limit, $offset);
+        $items = [];
+        $configured = 0;
+        $aiCount = 0;
+        $userCount = 0;
+        foreach ($npcs as $npc) {
+            $cid = (int) ($npc['characterId'] ?? 0);
+            $prof = $cid > 0 ? $profileStore->get($context, $cid) : null;
+            $src = $prof !== null ? (string) ($prof['source'] ?? 'user') : null;
+            if ($prof !== null) {
+                $configured++;
+                if ($src === 'ai') {
+                    $aiCount++;
+                } else {
+                    $userCount++;
+                }
+            }
+            if ($filter === 'configured' && $prof === null) {
+                continue;
+            }
+            if ($filter === 'ai' && $src !== 'ai') {
+                continue;
+            }
+            if ($filter === 'user' && $src !== 'user') {
+                continue;
+            }
+            if ($filter === 'missing' && $prof !== null) {
+                continue;
+            }
+            $items[] = [
+                'character_id' => $cid,
+                'name' => (string) ($npc['name'] ?? ''),
+                'has_profile' => $prof !== null,
+                'source' => $src,
+                'speak_style' => $prof !== null ? (string) ($prof['speak_style'] ?? '') : '',
+                'orientation' => $prof !== null ? (string) ($prof['orientation'] ?? '') : '',
+                'is_worker' => $prof !== null ? (bool) ($prof['is_worker'] ?? false) : false,
+                'is_bound' => $prof !== null ? (bool) ($prof['is_bound'] ?? false) : false,
+                'is_bold' => $prof !== null ? (bool) ($prof['is_bold'] ?? false) : false,
+                'normal_kink_count' => $prof !== null ? count($prof['normal_kinks'] ?? []) : 0,
+                'secret_kink_count' => $prof !== null ? count($prof['secret_kinks'] ?? []) : 0,
+            ];
+        }
+        $sendJson(200, [
+            'ok' => true,
+            'items' => $items,
+            'stats' => [
+                'listed' => count($npcs),
+                'configured' => $configured,
+                'ai' => $aiCount,
+                'user' => $userCount,
+                'missing' => max(0, count($npcs) - $configured),
+            ],
+        ]);
+        return;
+    }
+
+    if ($action === 'npc_get' && $method === 'GET') {
+        $cid = (int) ($_GET['character_id'] ?? 0);
+        if ($cid <= 0) {
+            $sendJson(400, ['ok' => false, 'error' => 'Invalid character_id.']);
+            return;
+        }
+        $npc = $context->core()->npcs()->get($cid);
+        $name = is_array($npc) ? (string) ($npc['name'] ?? '') : '';
+        $sendJson(200, [
+            'ok' => true,
+            'character_id' => $cid,
+            'npc' => $npc,
+            'profile' => $profileStore->get($context, $cid),
+            'defaults' => IntimacyProfileStore::defaults(),
+            'memory' => $intimacyMemory->findForActor($context, $cid, $name),
+            'tag_banks' => $profileStore->getTagBanks($context),
+            'enums' => [
+                'speak_styles' => IntimacyProfileStore::SPEAK_STYLES,
+                'profanity_levels' => IntimacyProfileStore::PROFANITY_LEVELS,
+                'orientations' => IntimacyProfileStore::ORIENTATIONS,
+                'relationship_prefs' => IntimacyProfileStore::RELATIONSHIP_PREFS,
+                'spousal_statuses' => IntimacyProfileStore::SPOUSAL_STATUSES,
+                'privacy_prefs' => IntimacyProfileStore::PRIVACY_PREFS,
+                'worker_types' => IntimacyProfileStore::WORKER_TYPES,
+                'hard_limits' => IntimacyProfileStore::DEFAULT_HARD_LIMITS,
+            ],
+        ]);
+        return;
+    }
+
+    if ($action === 'kink_tags_get' && $method === 'GET') {
+        $sendJson(200, ['ok' => true, 'tag_banks' => $profileStore->getTagBanks($context)]);
         return;
     }
 
@@ -201,6 +304,71 @@ try {
     if ($action === 'fertility_prompts_reset' && $method === 'POST') {
         $defaults = $fertilityPrompts->reset($context);
         $sendJson(200, ['ok' => true, 'prompts' => $defaults]);
+        return;
+    }
+
+    if ($action === 'npc_save' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        $cid = is_array($body) ? (int) ($body['character_id'] ?? 0) : 0;
+        if ($cid <= 0 || !is_array($body['profile'] ?? null)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Valid character_id and profile object required.']);
+            return;
+        }
+        $data = $body['profile'];
+        $data['source'] = 'user';
+        $saved = $profileStore->save($context, $cid, $data, forceOverwriteUser: true);
+        $sendJson(200, ['ok' => true, 'profile' => $saved]);
+        return;
+    }
+
+    if ($action === 'npc_delete' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        $cid = is_array($body) ? (int) ($body['character_id'] ?? 0) : 0;
+        if ($cid <= 0) {
+            $sendJson(400, ['ok' => false, 'error' => 'Invalid character_id.']);
+            return;
+        }
+        $deleted = $profileStore->delete($context, $cid);
+        $sendJson(200, ['ok' => true, 'deleted' => $deleted]);
+        return;
+    }
+
+    if ($action === 'npc_generate' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        $cid = is_array($body) ? (int) ($body['character_id'] ?? 0) : 0;
+        $force = is_array($body) ? (bool) ($body['force'] ?? false) : false;
+        if ($cid <= 0) {
+            $sendJson(400, ['ok' => false, 'error' => 'Invalid character_id.']);
+            return;
+        }
+        $res = $profileGenerator->generate($context, $cid, force: $force);
+        $sendJson($res['ok'] ? 200 : 400, $res);
+        return;
+    }
+
+    if ($action === 'kink_tags_save' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Expected JSON body with normal/secret arrays.']);
+            return;
+        }
+        $sendJson(200, ['ok' => true, 'tag_banks' => $profileStore->saveTagBanks($context, $body)]);
         return;
     }
 

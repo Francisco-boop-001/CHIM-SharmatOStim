@@ -2,8 +2,8 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "0.3.0",
-    "description": "Sentiment-gated OStim Standalone intimacy and affection actions for CHIM 4, with active-scene locks, mouth-busy gating, lifecycle context events, an uploadable OStim scene database, and Fertility Mode Reloaded / FMR NG integration. No AIAgent.esp or CHIM core edits.",
+    "version": "0.4.0",
+    "description": "Living intimacy system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, uploadable 7k+ scene DB, per-NPC sexual personalities & two-tier kinks with LLM auto-generation, lifestyle/role toggles, afterglow memory, and Fertility Mode Reloaded / FMR NG integration.",
     "authors": [
         {
             "name": "Francisco-boop-001"
@@ -25,14 +25,20 @@
         }
     },
     "page": {
-        "title": "OStim & Fertility",
+        "title": "OStim, Profiles & Fertility",
         "url": "web/index.php",
         "icon": "🎭",
         "frame": "shell"
     },
+    "npc_tab": {
+        "title": "Intimacy",
+        "url": "web/npc.php",
+        "icon": "🔥"
+    },
     "load_script": "CHIM_SharmatOStim",
     "hooks": [
         "dialogue.context.sections",
+        "dialogue.reply.completed",
         "plugin.action.completed",
         "plugin.turn.requested",
         "game.event.received",
@@ -169,6 +175,50 @@
             "default": "",
             "label": "Lineage File Path",
             "group": "Fertility Mode"
+        },
+        "intimacy_profiles_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Intimacy Profiles",
+            "group": "Intimacy Profiles"
+        },
+        "auto_generate_profiles": {
+            "type": "boolean",
+            "default": true,
+            "label": "Auto Generate Profiles On Meeting",
+            "group": "Intimacy Profiles"
+        },
+        "profile_llm_connector": {
+            "type": "llm_connector",
+            "default": 0,
+            "label": "Profile Generator Model",
+            "group": "Intimacy Profiles"
+        },
+        "afterglow_window_seconds": {
+            "type": "integer",
+            "default": 900,
+            "min": 0,
+            "max": 7200,
+            "label": "Afterglow Memory Window Seconds",
+            "group": "Intimacy Profiles"
+        },
+        "open_mode": {
+            "type": "boolean",
+            "default": false,
+            "label": "Enable Open Desire Mode",
+            "group": "Intimacy Profiles"
+        },
+        "bold_mode": {
+            "type": "boolean",
+            "default": false,
+            "label": "Enable Rapid Attraction Mode",
+            "group": "Intimacy Profiles"
+        },
+        "allow_in_scene_direction": {
+            "type": "boolean",
+            "default": true,
+            "label": "Allow In Scene Direction Actions",
+            "group": "Intimacy Profiles"
         }
     },
     "actions": {
@@ -273,6 +323,24 @@
         },
         "PutOnClothes": {
             "cooldown_seconds": 10,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "ShiftPosition": {
+            "cooldown_seconds": 5,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
+        },
+        "AdjustPace": {
+            "cooldown_seconds": 5,
             "cooldown_scope": "actor",
             "available_to": ["npc", "follower"],
             "confirmation": "none",

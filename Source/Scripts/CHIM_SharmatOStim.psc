@@ -44,6 +44,61 @@ Function OnChimAction(String requestId, String asAction, Actor akActor, ObjectRe
         Return
     EndIf
 
+    ; --- ShiftPosition (in-scene direction) ---
+    If asAction == "ShiftPosition"
+        Int shiftTid = OActor.GetThreadID(akActor)
+        If shiftTid < 0
+            CHIM_API.CompleteRequest(requestId, "skipped", "actor not in active scene")
+            Return
+        EndIf
+        String reqAct = CHIM_API.GetArgString(argsJson, "act")
+        String reqTag = CHIM_API.GetArgString(argsJson, "scene_tag")
+        Actor[] currentActors = OThread.GetActors(shiftTid)
+        If currentActors.Length < 1
+            CHIM_API.CompleteRequest(requestId, "failed", "could not read active thread actors")
+            Return
+        EndIf
+        String newScene = PickSceneId(currentActors, reqAct, reqTag, IsChasteAffection(reqAct), OThread.GetFurnitureType(shiftTid))
+        If newScene != ""
+            OThread.NavigateTo(shiftTid, newScene)
+            If q != None
+                q.RegisterLaunchedThread(shiftTid, currentActors, newScene)
+            EndIf
+            CHIM_API.CompleteRequest(requestId, "succeeded", "shifted thread=" + shiftTid + " scene=" + newScene)
+        Else
+            CHIM_API.CompleteRequest(requestId, "failed", "no matching scene found")
+        EndIf
+        Return
+    EndIf
+
+    ; --- AdjustPace (in-scene speed control) ---
+    If asAction == "AdjustPace"
+        Int paceTid = OActor.GetThreadID(akActor)
+        If paceTid < 0
+            CHIM_API.CompleteRequest(requestId, "skipped", "actor not in active scene")
+            Return
+        EndIf
+        String pace = CHIM_API.GetArgString(argsJson, "pace")
+        Int curSpeed = OThread.GetSpeed(paceTid)
+        If curSpeed < 0
+            curSpeed = 1
+        EndIf
+        Int targetSpeed = curSpeed
+        If pace == "faster" || pace == "intense"
+            targetSpeed = curSpeed + 1
+        ElseIf pace == "slower" || pace == "gentle"
+            targetSpeed = curSpeed - 1
+        EndIf
+        If targetSpeed < 0
+            targetSpeed = 0
+        ElseIf targetSpeed > 4
+            targetSpeed = 4
+        EndIf
+        OThread.SetSpeed(paceTid, targetSpeed)
+        CHIM_API.CompleteRequest(requestId, "succeeded", "set speed=" + targetSpeed + " thread=" + paceTid)
+        Return
+    EndIf
+
     ; --- RemoveClothes / PutOnClothes ---
     If asAction == "RemoveClothes"
         If q == None

@@ -94,15 +94,21 @@ final class SentimentGate
      *   min_affection_kiss: int,
      *   min_desire_sex: int,
      *   min_trust_anal: int,
-     *   max_negative_block: int
+     *   max_negative_block: int,
+     *   open_mode?: bool,
+     *   bold_mode?: bool
      * } $thresholds
      * @param array<string, int>|null $vector Pre-fetched sentiment vector, or null if absent.
+     * @param array<string, mixed>|null $profile Optional NPC intimacy profile.
+     * @param string|null $actionName Optional wire action name for hard-limit checks.
      */
     public static function evaluate(
         string $category,
         ?string $actorName,
         ?array $vector,
         array $thresholds,
+        ?array $profile = null,
+        ?string $actionName = null,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
             return true;
@@ -112,12 +118,27 @@ final class SentimentGate
             return false;
         }
 
+        // Enforce personal hard limits regardless of world mode or sentiments.
+        if ($profile !== null && $actionName !== null && IntimacyProfileStore::hasHardLimit($profile, $actionName)) {
+            return false;
+        }
+
+        // Asexual NPCs keep light/deep affection (Hug, HoldHands, Kiss) but decline sexual acts.
+        if ($profile !== null && strtolower((string) ($profile['orientation'] ?? '')) === 'asexual'
+            && in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true)) {
+            return false;
+        }
+
         if (!$thresholds['use_sentiments']) {
             return true;
         }
 
+        $openMode = (bool) ($thresholds['open_mode'] ?? false);
+        $boldMode = (bool) ($thresholds['bold_mode'] ?? false) || (bool) ($profile['is_bold'] ?? false);
+        $isWorker = (bool) ($profile['is_worker'] ?? false);
+
         if ($vector === null) {
-            return $thresholds['allow_when_no_sentiment'];
+            return $openMode || $isWorker || $thresholds['allow_when_no_sentiment'];
         }
 
         $love = $vector['Love'] ?? 0;
@@ -132,19 +153,29 @@ final class SentimentGate
             $vector['Contempt'] ?? 0,
         );
 
+        // Negative ceiling is ALWAYS honored even in open/bold/worker modes.
         if ($maxNegative >= $thresholds['max_negative_block']) {
             return false;
         }
 
+        if ($openMode || $isWorker) {
+            return true;
+        }
+
+        $minHug = $boldMode ? max(10, intdiv($thresholds['min_affection_hug'], 2)) : $thresholds['min_affection_hug'];
+        $minKiss = $boldMode ? max(10, intdiv($thresholds['min_affection_kiss'], 2)) : $thresholds['min_affection_kiss'];
+        $minSex = $boldMode ? max(10, intdiv($thresholds['min_desire_sex'], 2)) : $thresholds['min_desire_sex'];
+        $minAnal = $boldMode ? max(10, intdiv($thresholds['min_trust_anal'], 2)) : $thresholds['min_trust_anal'];
+
         return match ($category) {
-            self::CATEGORY_AFFECTION_LIGHT => max($affection, $love) >= $thresholds['min_affection_hug'],
-            self::CATEGORY_AFFECTION_DEEP => max($affection, $love, $desire) >= $thresholds['min_affection_kiss'],
-            self::CATEGORY_SEXUAL => ($desire >= $thresholds['min_desire_sex'])
-                || ($love >= $thresholds['min_desire_sex'] && $affection >= $thresholds['min_affection_kiss']),
+            self::CATEGORY_AFFECTION_LIGHT => max($affection, $love) >= $minHug,
+            self::CATEGORY_AFFECTION_DEEP => max($affection, $love, $desire) >= $minKiss,
+            self::CATEGORY_SEXUAL => ($desire >= $minSex)
+                || ($love >= $minSex && $affection >= $minKiss),
             self::CATEGORY_SEXUAL_ANAL => (
-                ($desire >= $thresholds['min_desire_sex'])
-                || ($love >= $thresholds['min_desire_sex'] && $affection >= $thresholds['min_affection_kiss'])
-            ) && $trust >= $thresholds['min_trust_anal'],
+                ($desire >= $minSex)
+                || ($love >= $minSex && $affection >= $minKiss)
+            ) && $trust >= $minAnal,
             default => false,
         };
     }
@@ -159,8 +190,11 @@ final class SentimentGate
      *   min_affection_kiss: int,
      *   min_desire_sex: int,
      *   min_trust_anal: int,
-     *   max_negative_block: int
+     *   max_negative_block: int,
+     *   open_mode?: bool,
+     *   bold_mode?: bool
      * } $thresholds
+     * @param array<string, mixed>|null $profile
      */
     public function allows(
         string $category,
@@ -169,6 +203,8 @@ final class SentimentGate
         ?string $actorName,
         int $gamets,
         array $thresholds,
+        ?array $profile = null,
+        ?string $actionName = null,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
             return true;
@@ -176,10 +212,17 @@ final class SentimentGate
         if (self::isProtectedMinorName($actorName)) {
             return false;
         }
+        if ($profile !== null && $actionName !== null && IntimacyProfileStore::hasHardLimit($profile, $actionName)) {
+            return false;
+        }
+        if ($profile !== null && strtolower((string) ($profile['orientation'] ?? '')) === 'asexual'
+            && in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true)) {
+            return false;
+        }
         if (!$thresholds['use_sentiments']) {
             return true;
         }
         $vector = $this->vectorFor($playthroughId, $characterId, $gamets);
-        return self::evaluate($category, $actorName, $vector, $thresholds);
+        return self::evaluate($category, $actorName, $vector, $thresholds, $profile, $actionName);
     }
 }

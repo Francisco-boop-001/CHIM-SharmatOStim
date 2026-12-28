@@ -14,6 +14,7 @@ use Chim\Managers\PluginManager\Api\Hooks;
 use Chim\Managers\PluginManager\Api\Payload\ActionCompletedPayload;
 use Chim\Managers\PluginManager\Api\Payload\ApiResponse;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
+use Chim\Managers\PluginManager\Api\Payload\DialogueReplyCompletedEvent;
 use Chim\Managers\PluginManager\Api\Payload\GameEventPayload;
 use Chim\Managers\PluginManager\Api\Payload\TurnRequestedPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
@@ -43,6 +44,10 @@ final class SharmatOStimPlugin implements PluginInterface
     private FertilityTracker $fertilityTracker;
     private FertilityPromptStore $fertilityPrompts;
     private FertilityLineageReader $lineageReader;
+    private IntimacyProfileStore $profileStore;
+    private IntimacyMemory $intimacyMemory;
+    private IntimacyProfileGenerator $profileGenerator;
+    private IntimacyPromptEngine $promptEngine;
 
     public function __construct(
         ?SentimentGate $sentimentGate = null,
@@ -51,6 +56,10 @@ final class SharmatOStimPlugin implements PluginInterface
         ?FertilityTracker $fertilityTracker = null,
         ?FertilityPromptStore $fertilityPrompts = null,
         ?FertilityLineageReader $lineageReader = null,
+        ?IntimacyProfileStore $profileStore = null,
+        ?IntimacyMemory $intimacyMemory = null,
+        ?IntimacyProfileGenerator $profileGenerator = null,
+        ?IntimacyPromptEngine $promptEngine = null,
     ) {
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
@@ -58,13 +67,24 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->fertilityTracker = $fertilityTracker ?? new FertilityTracker();
         $this->fertilityPrompts = $fertilityPrompts ?? new FertilityPromptStore();
         $this->lineageReader = $lineageReader ?? new FertilityLineageReader();
+        $this->profileStore = $profileStore ?? new IntimacyProfileStore();
+        $this->intimacyMemory = $intimacyMemory ?? new IntimacyMemory();
+        $this->profileGenerator = $profileGenerator ?? new IntimacyProfileGenerator($this->profileStore);
+        $this->promptEngine = $promptEngine ?? new IntimacyPromptEngine(
+            $this->sceneTracker,
+            $this->sceneCatalog,
+            $this->profileStore,
+            $this->intimacyMemory,
+            $this->sentimentGate,
+            $this->fertilityTracker,
+        );
     }
 
     public function register(PluginRegistrar $registrar): void
     {
         $context = $registrar->context();
 
-        foreach (ActionCatalog::all($context, $this->sentimentGate, $this->sceneTracker) as $action) {
+        foreach (ActionCatalog::all($context, $this->sentimentGate, $this->sceneTracker, $this->profileStore, $this->intimacyMemory) as $action) {
             $registrar->action($action);
         }
 
@@ -101,7 +121,12 @@ final class SharmatOStimPlugin implements PluginInterface
             fn (GameEventPayload $payload): GameEventPayload => $this->onGameEventReceived($context, $payload),
         );
 
-        // save.loaded clears transient OStim scene locks only; pregnancy persists across save loads.
+        $registrar->on(
+            Hooks::DIALOGUE_REPLY_COMPLETED,
+            fn (DialogueReplyCompletedEvent $event): mixed => $this->onDialogueReplyCompleted($context, $event),
+        );
+
+        // save.loaded clears transient OStim scene locks only; pregnancy & intimacy memory persist across save loads.
         $registrar->on(
             Hooks::SAVE_LOADED,
             fn (): mixed => $this->sceneTracker->clearAll($context),
@@ -112,11 +137,32 @@ final class SharmatOStimPlugin implements PluginInterface
             function () use ($context): void {
                 $this->sceneTracker->clearAll($context);
                 $this->fertilityTracker->clearAll($context);
+                $this->intimacyMemory->clearAll($context);
             },
         );
 
         $this->registerSceneRoutes($registrar, $context);
         $this->registerFertilityRoutes($registrar, $context);
+        $this->registerProfileRoutes($registrar, $context);
+    }
+
+    /**
+     * Deferred handler: auto-generates missing adult NPC intimacy profiles in the background
+     * when meeting an NPC for the first time ("Generate as NPCs are Met").
+     */
+    public function onDialogueReplyCompleted(PluginContext $context, DialogueReplyCompletedEvent $event, int $nowUnix = 0): ?array
+    {
+        if (!$context->setting('enabled') || !$context->setting('intimacy_profiles_enabled') || !$context->setting('auto_generate_profiles')) {
+            return null;
+        }
+        $cid = $event->npcCharacterId;
+        if ($cid === null || $cid <= 0) {
+            return null;
+        }
+        if ($this->profileStore->get($context, $cid) !== null) {
+            return null;
+        }
+        return $this->profileGenerator->generate($context, $cid, force: false, nowUnix: $nowUnix);
     }
 
     private function registerSceneRoutes(PluginRegistrar $registrar, PluginContext $context): void
@@ -213,6 +259,86 @@ final class SharmatOStimPlugin implements PluginInterface
         });
     }
 
+    private function registerProfileRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'npcs', function (PluginRoute $route) use ($context): ApiResponse {
+            try {
+                $q = (string) ($route->query['q'] ?? '');
+                $limit = max(1, min(200, (int) ($route->query['limit'] ?? 80)));
+                $offset = max(0, (int) ($route->query['offset'] ?? 0));
+                $list = $context->core()->npcs()->list($q, $limit, $offset);
+                $items = [];
+                foreach ($list as $npc) {
+                    $cid = (int) ($npc['characterId'] ?? 0);
+                    $prof = $cid > 0 ? $this->profileStore->get($context, $cid) : null;
+                    $items[] = [
+                        'character_id' => $cid,
+                        'name' => (string) ($npc['name'] ?? ''),
+                        'has_profile' => $prof !== null,
+                        'source' => $prof !== null ? (string) ($prof['source'] ?? 'user') : null,
+                        'speak_style' => $prof !== null ? (string) ($prof['speak_style'] ?? '') : '',
+                    ];
+                }
+                return new ApiResponse(200, ['ok' => true, 'items' => $items]);
+            } catch (Throwable $e) {
+                return new ApiResponse(500, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
+
+        $registrar->route('GET', 'npcs/{character_id}', function (PluginRoute $route) use ($context): ApiResponse {
+            $cid = (int) ($route->parameters['character_id'] ?? 0);
+            if ($cid <= 0) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid character_id.']);
+            }
+            $npc = null;
+            try {
+                $npc = $context->core()->npcs()->get($cid);
+            } catch (Throwable) {
+                // Ignore if unavailable outside live DB.
+            }
+            $name = is_array($npc) ? (string) ($npc['name'] ?? '') : '';
+            return new ApiResponse(200, [
+                'ok' => true,
+                'character_id' => $cid,
+                'npc' => $npc,
+                'profile' => $this->profileStore->get($context, $cid),
+                'memory' => $this->intimacyMemory->findForActor($context, $cid, $name),
+                'tag_banks' => $this->profileStore->getTagBanks($context),
+            ]);
+        });
+
+        $registrar->route('POST', 'npcs/{character_id}', function (PluginRoute $route) use ($context): ApiResponse {
+            $cid = (int) ($route->parameters['character_id'] ?? 0);
+            $body = $route->json();
+            if ($cid <= 0 || $body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Valid character_id and JSON body required.']);
+            }
+            $body['source'] = 'user';
+            $saved = $this->profileStore->save($context, $cid, $body, forceOverwriteUser: true);
+            return new ApiResponse(200, ['ok' => true, 'profile' => $saved]);
+        });
+
+        $registrar->route('POST', 'npcs/{character_id}/generate', function (PluginRoute $route) use ($context): ApiResponse {
+            $cid = (int) ($route->parameters['character_id'] ?? 0);
+            $body = $route->json() ?? [];
+            $force = (bool) ($body['force'] ?? false);
+            $res = $this->profileGenerator->generate($context, $cid, force: $force);
+            return new ApiResponse($res['ok'] ? 200 : 400, $res);
+        });
+
+        $registrar->route('GET', 'kinks/tags', function () use ($context): ApiResponse {
+            return new ApiResponse(200, ['ok' => true, 'tag_banks' => $this->profileStore->getTagBanks($context)]);
+        });
+
+        $registrar->route('POST', 'kinks/tags', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Expected JSON body.']);
+            }
+            return new ApiResponse(200, ['ok' => true, 'tag_banks' => $this->profileStore->saveTagBanks($context, $body)]);
+        });
+    }
+
     /**
      * Hides incompatible actions based on whether the answering NPC is inside an active OStim scene.
      */
@@ -231,52 +357,13 @@ final class SharmatOStimPlugin implements PluginInterface
     }
 
     /**
-     * Adds a concise active-scene prompt section ONLY when the answering NPC is in an OStim scene.
+     * Synthesizes active-scene, personality, unlocked kink, memory, afterglow, and role prompt lines.
      *
      * @return list<string>
      */
-    public function scenePromptLines(PluginContext $context, ContextSectionsPayload $payload): array
+    public function scenePromptLines(PluginContext $context, ContextSectionsPayload $payload, int $nowUnix = 0): array
     {
-        if (!$context->setting('enabled') || $payload->npcCharacterId === null) {
-            return [];
-        }
-
-        $scene = $this->sceneTracker->findSceneForActor($context, $payload->npcCharacterId, $payload->npcName);
-        if ($scene === null) {
-            return [];
-        }
-
-        $sceneName = trim((string) ($scene['scene_name'] ?? ''));
-        $sceneId = trim((string) ($scene['scene_id'] ?? ''));
-        $label = $sceneName !== '' ? $sceneName : ($sceneId !== '' ? $sceneId : 'intimate scene');
-
-        $actors = is_array($scene['actor_names'] ?? null) ? $scene['actor_names'] : [];
-        $orderedNames = is_array($scene['ordered_actor_names'] ?? null) && $scene['ordered_actor_names'] !== []
-            ? $scene['ordered_actor_names']
-            : $actors;
-        $partners = $orderedNames !== [] ? implode(', ', $orderedNames) : 'nearby partner';
-        $tags = trim((string) ($scene['tags'] ?? ''));
-
-        $desc = $this->sceneCatalog->describeForPrompt($context, $sceneId, $orderedNames, $label, $tags);
-        if ($desc['matched'] && $desc['summary'] !== '') {
-            $sceneLabel = $desc['name'] !== '' ? $desc['name'] : $label;
-            $furnNote = $desc['furniture'] !== '' ? ", on {$desc['furniture']}" : '';
-            $lines = [
-                "Current OStim scene ({$sceneLabel}{$furnNote}): {$desc['summary']}",
-            ];
-        } else {
-            $lines = [
-                "You are currently in an active OStim scene ({$label}) with: {$partners}" . ($tags !== '' ? " [tags: {$tags}]." : '.'),
-            ];
-        }
-
-        $npcLower = strtolower(trim((string) ($payload->npcName ?? '')));
-        $mouthBusyNames = is_array($scene['mouth_busy_names'] ?? null) ? $scene['mouth_busy_names'] : [];
-        if ($npcLower !== '' && in_array($npcLower, $mouthBusyNames, true)) {
-            $lines[] = 'Your mouth is currently occupied by an oral or kissing act; keep reactions brief or muffled.';
-        }
-
-        return $lines;
+        return $this->promptEngine->buildLines($context, $payload, $nowUnix);
     }
 
     /**
@@ -535,9 +622,23 @@ final class SharmatOStimPlugin implements PluginInterface
             ? $payload->event['event_type']
             : $payload->type();
         match ($eventType) {
-            self::EVENT_SCENE_STARTED => $this->sceneTracker->recordSceneStarted($context, $payload->event, $nowUnix),
-            self::EVENT_SCENE_CHANGED => $this->sceneTracker->recordSceneChanged($context, $payload->event, $nowUnix),
-            self::EVENT_SCENE_ENDED => $this->sceneTracker->recordSceneEnded($context, $payload->event),
+            self::EVENT_SCENE_STARTED => (function () use ($context, $payload, $nowUnix): void {
+                $this->sceneTracker->recordSceneStarted($context, $payload->event, $nowUnix);
+                $this->intimacyMemory->recordSceneStarted($context, $payload->event, $nowUnix);
+            })(),
+            self::EVENT_SCENE_CHANGED => (function () use ($context, $payload, $nowUnix): void {
+                $this->sceneTracker->recordSceneChanged($context, $payload->event, $nowUnix);
+                $this->intimacyMemory->recordSceneChanged($context, $payload->event, $nowUnix);
+            })(),
+            self::EVENT_ACTOR_ORGASM => $this->intimacyMemory->recordOrgasm($context, $payload->event, $nowUnix),
+            self::EVENT_SCENE_ENDED => (function () use ($context, $payload, $nowUnix): void {
+                $evPayload = is_array($payload->event['payload'] ?? null) ? $payload->event['payload'] : [];
+                $sid = (string) ($evPayload['scene_id'] ?? '');
+                $names = is_array($evPayload['participants'] ?? null) ? $evPayload['participants'] : [];
+                $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $names) : ['summary' => ''];
+                $this->intimacyMemory->recordSceneEnded($context, $payload->event, (string) ($desc['summary'] ?? ''), $nowUnix);
+                $this->sceneTracker->recordSceneEnded($context, $payload->event);
+            })(),
             self::EVENT_FERTILITY_STATUS => $this->fertilityTracker->recordStatus($context, $payload->event, $nowUnix),
             self::EVENT_FERTILITY_CONCEPTION => $this->fertilityTracker->recordConception($context, $payload->event, $nowUnix),
             self::EVENT_FERTILITY_LABOR => $this->fertilityTracker->recordLabor($context, $payload->event, $nowUnix),
