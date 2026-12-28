@@ -21,6 +21,12 @@ Armor[] _undressItems
 Actor[] _orgasmActors
 Float[] _orgasmLastTimes
 
+; --- Fertility Mode Reloaded / FMR NG dedup & turn cooldown ---
+Actor[] _fertCacheActors
+Int[] _fertCacheBuckets
+Actor[] _fertTurnActors
+Float[] _fertTurnLastTimes
+
 ; --- Pending confirmation queue (4 slots) ---
 Bool[] _confirmActive
 String[] _confirmTokens
@@ -83,13 +89,34 @@ Function EnsureArrays()
         _initialized = True
     EndIf
 
-    ; Safe mid-save upgrade guard when loading a v0.1.0 save onto v0.1.1.
+    ; Safe mid-save upgrade guard when loading a v0.1.0 save onto v0.1.1+.
     If _threadStartEmitted.Length != 8
         _threadStartEmitted = new Bool[8]
         Int k = 0
         While k < 8
             _threadStartEmitted[k] = False
             k += 1
+        EndWhile
+    EndIf
+
+    ; Safe mid-save upgrade guard for v0.3.0 Fertility Mode arrays.
+    If _fertCacheActors.Length != 16 || _fertCacheBuckets.Length != 16
+        _fertCacheActors = new Actor[16]
+        _fertCacheBuckets = new Int[16]
+        Int fc = 0
+        While fc < 16
+            _fertCacheBuckets[fc] = -1
+            fc += 1
+        EndWhile
+    EndIf
+
+    If _fertTurnActors.Length != 8 || _fertTurnLastTimes.Length != 8
+        _fertTurnActors = new Actor[8]
+        _fertTurnLastTimes = new Float[8]
+        Int ft = 0
+        While ft < 8
+            _fertTurnLastTimes[ft] = 0.0
+            ft += 1
         EndWhile
     EndIf
 EndFunction
@@ -112,6 +139,23 @@ Function RegisterAllEvents()
     UnregisterForModEvent("ostim_end")
     UnregisterForModEvent("CHIM_Confirmed")
 
+    ; Fertility Mode Reloaded (current) + FMR NG event contract
+    UnregisterForModEvent("FMR_ImmersiveEffectsUpdate")
+    UnregisterForModEvent("FMR_ActorStatus")
+    UnregisterForModEvent("FertilityModeConception")
+    UnregisterForModEvent("FertilityModeImpregnate")
+    UnregisterForModEvent("FertilityModeLabor")
+    UnregisterForModEvent("FMPlusLabor")
+    UnregisterForModEvent("FertilityModeAbort")
+    UnregisterForModEvent("FMR_BabyStress")
+    UnregisterForModEvent("FMR_BabyRelief")
+    UnregisterForModEvent("FMR_BabyDamage")
+    UnregisterForModEvent("FMR_BabyDeath")
+    UnregisterForModEvent("FMR_BabyMiscarriage")
+    UnregisterForModEvent("FMR_BabyStatus")
+    UnregisterForModEvent("FMR_MotherDeath")
+    UnregisterForModEvent("FMR_BabyTragedy")
+
     RegisterForModEvent("ostim_start", "OnOStimPlayerStart")
     RegisterForModEvent("ostim_thread_start", "OnOStimThreadStart")
     RegisterForModEvent("ostim_thread_scenechanged", "OnOStimThreadSceneChanged")
@@ -121,7 +165,23 @@ Function RegisterAllEvents()
     RegisterForModEvent("ostim_end", "OnOStimPlayerEnd")
     RegisterForModEvent("CHIM_Confirmed", "OnChimConfirmed")
 
-    Debug.Trace("[CHIM-SharmatOStim] Mod events registered.")
+    RegisterForModEvent("FMR_ImmersiveEffectsUpdate", "OnFmrImmersiveEffectsUpdate")
+    RegisterForModEvent("FMR_ActorStatus", "OnFmrActorStatus")
+    RegisterForModEvent("FertilityModeConception", "OnFertilityModeConception")
+    RegisterForModEvent("FertilityModeImpregnate", "OnFertilityModeImpregnate")
+    RegisterForModEvent("FertilityModeLabor", "OnFertilityModeLabor")
+    RegisterForModEvent("FMPlusLabor", "OnFertilityModeLabor")
+    RegisterForModEvent("FertilityModeAbort", "OnFertilityModeAbort")
+    RegisterForModEvent("FMR_BabyStress", "OnFmrBabyStress")
+    RegisterForModEvent("FMR_BabyRelief", "OnFmrBabyRelief")
+    RegisterForModEvent("FMR_BabyDamage", "OnFmrBabyDamage")
+    RegisterForModEvent("FMR_BabyDeath", "OnFmrBabyDeath")
+    RegisterForModEvent("FMR_BabyMiscarriage", "OnFmrBabyMiscarriage")
+    RegisterForModEvent("FMR_BabyStatus", "OnFmrBabyStatus")
+    RegisterForModEvent("FMR_MotherDeath", "OnFmrMotherDeath")
+    RegisterForModEvent("FMR_BabyTragedy", "OnFmrBabyTragedy")
+
+    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode).")
 EndFunction
 
 Function OnGameLoadedReset()
@@ -151,6 +211,15 @@ Function OnGameLoadedReset()
         _threadLastChangeSent[i] = 0.0
         _orgasmActors[i] = None
         _orgasmLastTimes[i] = 0.0
+        _fertTurnActors[i] = None
+        _fertTurnLastTimes[i] = 0.0
+        i += 1
+    EndWhile
+
+    i = 0
+    While i < 16
+        _fertCacheActors[i] = None
+        _fertCacheBuckets[i] = -1
         i += 1
     EndWhile
 
@@ -1041,4 +1110,427 @@ String Function EscapeJson(String s)
         i += 1
     EndWhile
     Return out
+EndFunction
+
+; ============================================================
+; FERTILITY MODE RELOADED (CURRENT) + FMR NG EVENT HANDLERS
+; All callbacks use Function..EndFunction for Caprica safety.
+; Zero array = None / array == None comparisons anywhere.
+; ============================================================
+
+Function OnFmrImmersiveEffectsUpdate(Form akActor, Int factionRank)
+    HandleFmrStatus(akActor as Actor, factionRank, "")
+EndFunction
+
+Function OnFmrActorStatus(Form akActor, Int factionRank, String fatherName, Int fatherRaceId)
+    HandleFmrStatus(akActor as Actor, factionRank, fatherName)
+EndFunction
+
+Function OnFertilityModeImpregnate(Form akMother)
+    HandleFmrStatus(akMother as Actor, 1, "")
+EndFunction
+
+Function HandleFmrStatus(Actor mother, Int factionRank, String fatherName)
+    EnsureArrays()
+    If mother == None
+        Return
+    EndIf
+
+    Int bucket = FertilityBucketForRank(factionRank)
+    If bucket < 0
+        Return
+    EndIf
+
+    ; Deduplicate noisy repeated ticks unless a father name is newly supplied.
+    If fatherName == "" && HasFertilityCacheMatch(mother, bucket)
+        Return
+    EndIf
+    StoreFertilityCache(mother, bucket)
+
+    String stage = "cleared"
+    Int progress = 0
+    Int recoveryDay = 0
+    String cyclePhase = ""
+    String summary = ""
+    String eventText = ""
+
+    If factionRank == 0
+        stage = "cleared"
+        CHIM_API.ClearActorState(mother, "sharmat-ostim.fertility")
+        eventText = mother.GetDisplayName() + "'s fertility status was cleared."
+    ElseIf factionRank >= 1 && factionRank <= 100
+        stage = "pregnant"
+        progress = factionRank
+        summary = "pregnant (" + progress + "%)"
+        If fatherName != ""
+            summary += " with " + fatherName
+        EndIf
+        CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", TruncateText(summary, 155), 0)
+        eventText = mother.GetDisplayName() + " is " + summary + "."
+    ElseIf factionRank >= 120 && factionRank <= 127
+        stage = "pregnant"
+        progress = 100
+        summary = "full term / overdue"
+        If fatherName != ""
+            summary += " (" + fatherName + ")"
+        EndIf
+        CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", TruncateText(summary, 155), 0)
+        eventText = mother.GetDisplayName() + " is full term and close to labor."
+    ElseIf factionRank >= 101 && factionRank <= 115
+        stage = "recovery"
+        recoveryDay = factionRank - 100
+        summary = "postpartum recovery (day " + recoveryDay + ")"
+        CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", summary, 0)
+        eventText = mother.GetDisplayName() + " is in postpartum recovery (day " + recoveryDay + ")."
+    ElseIf factionRank == 116
+        stage = "cycle"
+        cyclePhase = "menses"
+        CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", "cycle: menstruation", 0)
+        eventText = mother.GetDisplayName() + " is menstruating."
+    ElseIf factionRank == 117
+        stage = "cycle"
+        cyclePhase = "follicular"
+        CHIM_API.ClearActorState(mother, "sharmat-ostim.fertility")
+        eventText = mother.GetDisplayName() + " returned to baseline cycle."
+    ElseIf factionRank == 118
+        stage = "cycle"
+        cyclePhase = "ovulation"
+        CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", "cycle: ovulating", 0)
+        eventText = mother.GetDisplayName() + " is ovulating."
+    ElseIf factionRank == 119
+        stage = "cycle"
+        cyclePhase = "pms"
+        CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", "cycle: luteal/PMS", 0)
+        eventText = mother.GetDisplayName() + " is in her luteal/PMS phase."
+    EndIf
+
+    Actor[] evActors = new Actor[1]
+    evActors[0] = mother
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"stage\":\"" + stage
+    payloadJson += "\",\"progress\":" + progress
+    payloadJson += ",\"recovery_day\":" + recoveryDay
+    payloadJson += ",\"cycle_phase\":\"" + cyclePhase
+    payloadJson += "\",\"father_name\":\"" + EscapeJson(TruncateText(fatherName, 120)) + "\"}"
+
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_status", evActors, evRoles, payloadJson)
+EndFunction
+
+Function OnFertilityModeConception(String eventName, Form akMother, String motherName, String fatherName, Int trackingIndex)
+    EnsureArrays()
+    Actor mother = akMother as Actor
+    If mother == None
+        Return
+    EndIf
+
+    ClearFertilityCache(mother)
+    String summary = "pregnant (early)"
+    If fatherName != ""
+        summary += " with " + fatherName
+    EndIf
+    CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", TruncateText(summary, 155), 0)
+
+    String eventText = mother.GetDisplayName() + " conceived a child"
+    If fatherName != ""
+        eventText += " with " + fatherName
+    EndIf
+    eventText += "."
+
+    Actor[] evActors = new Actor[1]
+    evActors[0] = mother
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"father_name\":\"" + EscapeJson(TruncateText(fatherName, 120))
+    payloadJson += "\",\"mother_name\":\"" + EscapeJson(TruncateText(motherName, 120)) + "\"}"
+
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_conception", evActors, evRoles, payloadJson)
+EndFunction
+
+Function OnFertilityModeLabor(String eventName, Form akMother, Int trackingIndex)
+    EnsureArrays()
+    Actor mother = akMother as Actor
+    If mother == None
+        Return
+    EndIf
+
+    ClearFertilityCache(mother)
+    CHIM_API.SetActorState(mother, "sharmat-ostim.fertility", "in labor / giving birth", 0)
+
+    Actor[] evActors = new Actor[1]
+    evActors[0] = mother
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+
+    String eventText = mother.GetDisplayName() + " went into labor and gave birth."
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"tracking_index\":" + trackingIndex + "}"
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_labor", evActors, evRoles, payloadJson)
+
+    If mother != Game.GetPlayer() && !CHIM_API.IsMouthBusy(mother)
+        If CanRequestFertilityTurn(mother)
+            MarkFertilityTurn(mother)
+            CHIM_API.RequestTurn(mother, "plugin.sharmat-ostim.fertility_labor", "{}", False)
+        EndIf
+    EndIf
+EndFunction
+
+Function OnFertilityModeAbort(Form akMother)
+    EmitFertilityLoss(akMother as Actor, "aborted", "aborted")
+EndFunction
+
+Function OnFmrBabyDeath(Form akMother, String cause)
+    EmitFertilityLoss(akMother as Actor, "baby_death", cause)
+EndFunction
+
+Function OnFmrBabyMiscarriage(Form akMother, String cause)
+    EmitFertilityLoss(akMother as Actor, "miscarriage", cause)
+EndFunction
+
+Function EmitFertilityLoss(Actor mother, String eventKind, String cause)
+    EnsureArrays()
+    If mother == None
+        Return
+    EndIf
+
+    ClearFertilityCache(mother)
+    CHIM_API.ClearActorState(mother, "sharmat-ostim.fertility")
+
+    Actor[] evActors = new Actor[1]
+    evActors[0] = mother
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+
+    String eventText = mother.GetDisplayName() + " suffered a pregnancy or infant loss (" + eventKind
+    If cause != ""
+        eventText += ": " + cause
+    EndIf
+    eventText += ")."
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"event_kind\":\"" + EscapeJson(eventKind)
+    payloadJson += "\",\"cause\":\"" + EscapeJson(TruncateText(cause, 120)) + "\"}"
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_baby_loss", evActors, evRoles, payloadJson)
+
+    If (eventKind == "baby_death" || eventKind == "miscarriage") && mother != Game.GetPlayer() && !CHIM_API.IsMouthBusy(mother)
+        If CanRequestFertilityTurn(mother)
+            MarkFertilityTurn(mother)
+            String detailsJson = "{\"event_kind\":\"" + EscapeJson(eventKind)
+            detailsJson += "\",\"cause\":\"" + EscapeJson(TruncateText(cause, 120)) + "\"}"
+            CHIM_API.RequestTurn(mother, "plugin.sharmat-ostim.fertility_baby_loss", detailsJson, False)
+        EndIf
+    EndIf
+EndFunction
+
+Function OnFmrBabyStress(Form akMother, String cause, Int severity, Int foodPct, Int healthPct)
+    EmitFertilityBabyStress(akMother as Actor, "stress", cause, severity, healthPct)
+EndFunction
+
+Function OnFmrBabyRelief(Form akMother, String cause, Int severity, Int foodPct, Int healthPct)
+    EmitFertilityBabyStress(akMother as Actor, "relief", cause, severity, healthPct)
+EndFunction
+
+Function OnFmrBabyDamage(Form akMother, Int damage, Int remainingHealth)
+    Actor mother = akMother as Actor
+    EmitFertilityBabyStress(mother, "damage", "injury", damage, remainingHealth)
+    If mother != None && remainingHealth < 30 && mother != Game.GetPlayer() && !CHIM_API.IsMouthBusy(mother)
+        If CanRequestFertilityTurn(mother)
+            MarkFertilityTurn(mother)
+            String detailsJson = "{\"event_kind\":\"damage\",\"cause\":\"injury\",\"health_pct\":" + remainingHealth + "}"
+            CHIM_API.RequestTurn(mother, "plugin.sharmat-ostim.fertility_baby_stress", detailsJson, False)
+        EndIf
+    EndIf
+EndFunction
+
+Function OnFmrBabyStatus(Form akMother, Int babyAgeDays, Int babyHealth, Int daysRemaining)
+    If babyAgeDays != 1 && babyAgeDays != 7 && daysRemaining > 3
+        Return
+    EndIf
+    EmitFertilityBabyStress(akMother as Actor, "status", "day_" + babyAgeDays, babyAgeDays, babyHealth)
+EndFunction
+
+Function EmitFertilityBabyStress(Actor mother, String eventKind, String cause, Int severity, Int healthPct)
+    EnsureArrays()
+    If mother == None
+        Return
+    EndIf
+
+    Actor[] evActors = new Actor[1]
+    evActors[0] = mother
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+
+    String eventText = mother.GetDisplayName() + " fertility baby event (" + eventKind
+    If cause != ""
+        eventText += ": " + cause
+    EndIf
+    eventText += ", health=" + healthPct + "%)."
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"event_kind\":\"" + EscapeJson(eventKind)
+    payloadJson += "\",\"cause\":\"" + EscapeJson(TruncateText(cause, 120))
+    payloadJson += "\",\"severity\":" + severity
+    payloadJson += ",\"health_pct\":" + healthPct + "}"
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_baby_stress", evActors, evRoles, payloadJson)
+EndFunction
+
+Function OnFmrMotherDeath(Form akMother, Int wasPregnant, Int hadBaby)
+    EnsureArrays()
+    Actor mother = akMother as Actor
+    If mother == None || (wasPregnant == 0 && hadBaby == 0)
+        Return
+    EndIf
+
+    ClearFertilityCache(mother)
+    CHIM_API.ClearActorState(mother, "sharmat-ostim.fertility")
+
+    String kind = "with_baby"
+    If wasPregnant != 0
+        kind = "pregnant"
+    EndIf
+
+    Actor[] evActors = new Actor[1]
+    evActors[0] = mother
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+
+    String eventText = mother.GetDisplayName() + " died (" + kind + ")."
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"event_kind\":\"mother_death\",\"kind\":\"" + kind
+    payloadJson += "\",\"killer_name\":\"\"}"
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_tragedy", evActors, evRoles, payloadJson)
+EndFunction
+
+Function OnFmrBabyTragedy(Form akMother, Form akKiller, String killerName, String kind)
+    EnsureArrays()
+    Actor mother = akMother as Actor
+    If mother == None
+        Return
+    EndIf
+
+    Actor killer = akKiller as Actor
+    Actor[] evActors = OActorUtil.ToArray(mother)
+    String[] evRoles = new String[1]
+    evRoles[0] = "mother"
+    If killer != None && killer != mother
+        evActors = OActorUtil.ToArray(mother, killer)
+        evRoles = new String[2]
+        evRoles[0] = "mother"
+        evRoles[1] = "killer"
+    EndIf
+
+    String eventText = mother.GetDisplayName() + " suffered a tragedy involving her child"
+    If kind != ""
+        eventText += " (" + kind + ")"
+    EndIf
+    If killerName != ""
+        eventText += " caused by " + killerName
+    EndIf
+    eventText += "."
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"event_kind\":\"baby_tragedy\",\"kind\":\"" + EscapeJson(TruncateText(kind, 80))
+    payloadJson += "\",\"killer_name\":\"" + EscapeJson(TruncateText(killerName, 120)) + "\"}"
+    If evActors.Length == evRoles.Length && evActors.Length >= 1
+        CHIM_API.SendContextEvent("plugin.sharmat-ostim.fertility_tragedy", evActors, evRoles, payloadJson)
+    EndIf
+EndFunction
+
+Int Function FertilityBucketForRank(Int rank)
+    If rank == 0
+        Return 0
+    ElseIf rank >= 1 && rank <= 90
+        Return ((rank - 1) / 10) + 1
+    ElseIf rank >= 91 && rank <= 100
+        Return 11
+    ElseIf rank >= 120 && rank <= 127
+        Return 11
+    ElseIf rank >= 101 && rank <= 119
+        Return rank
+    EndIf
+    Return -1
+EndFunction
+
+Bool Function HasFertilityCacheMatch(Actor akActor, Int bucket)
+    Int i = 0
+    While i < 16
+        If _fertCacheActors[i] == akActor && _fertCacheBuckets[i] == bucket
+            Return True
+        EndIf
+        i += 1
+    EndWhile
+    Return False
+EndFunction
+
+Function StoreFertilityCache(Actor akActor, Int bucket)
+    Int emptyIdx = -1
+    Int i = 0
+    While i < 16
+        If _fertCacheActors[i] == akActor
+            _fertCacheBuckets[i] = bucket
+            Return
+        EndIf
+        If emptyIdx < 0 && _fertCacheActors[i] == None
+            emptyIdx = i
+        EndIf
+        i += 1
+    EndWhile
+    If emptyIdx >= 0
+        _fertCacheActors[emptyIdx] = akActor
+        _fertCacheBuckets[emptyIdx] = bucket
+    Else
+        _fertCacheActors[0] = akActor
+        _fertCacheBuckets[0] = bucket
+    EndIf
+EndFunction
+
+Function ClearFertilityCache(Actor akActor)
+    Int i = 0
+    While i < 16
+        If _fertCacheActors[i] == akActor
+            _fertCacheActors[i] = None
+            _fertCacheBuckets[i] = -1
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Bool Function CanRequestFertilityTurn(Actor akActor)
+    Float now = Utility.GetCurrentRealTime()
+    Int i = 0
+    While i < 8
+        If _fertTurnActors[i] == akActor
+            Return (now - _fertTurnLastTimes[i]) >= 30.0
+        EndIf
+        i += 1
+    EndWhile
+    Return True
+EndFunction
+
+Function MarkFertilityTurn(Actor akActor)
+    Float now = Utility.GetCurrentRealTime()
+    Int emptyIdx = -1
+    Int i = 0
+    While i < 8
+        If _fertTurnActors[i] == akActor
+            _fertTurnLastTimes[i] = now
+            Return
+        EndIf
+        If emptyIdx < 0 && _fertTurnActors[i] == None
+            emptyIdx = i
+        EndIf
+        i += 1
+    EndWhile
+    If emptyIdx >= 0
+        _fertTurnActors[emptyIdx] = akActor
+        _fertTurnLastTimes[emptyIdx] = now
+    Else
+        _fertTurnActors[0] = akActor
+        _fertTurnLastTimes[0] = now
+    EndIf
 EndFunction

@@ -6,10 +6,16 @@
  */
 declare(strict_types=1);
 
+use SharmatOStim\FertilityLineageReader;
+use SharmatOStim\FertilityPromptStore;
+use SharmatOStim\FertilityTracker;
 use SharmatOStim\SceneCatalog;
 use SharmatOStim\SceneImportParser;
 
 $catalog = new SceneCatalog();
+$fertilityTracker = new FertilityTracker();
+$fertilityPrompts = new FertilityPromptStore();
+$lineageReader = new FertilityLineageReader();
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
 $method = strtoupper($web->method());
 
@@ -23,6 +29,24 @@ $sendJson = static function (int $status, array $payload): void {
 try {
     if ($action === 'stats' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'stats' => $catalog->stats($context)]);
+        return;
+    }
+
+    if ($action === 'fertility_state' && $method === 'GET') {
+        $sendJson(200, [
+            'ok' => true,
+            'actors' => $fertilityTracker->allActors($context),
+            'lineage' => $lineageReader->status($context),
+        ]);
+        return;
+    }
+
+    if ($action === 'fertility_prompts' && $method === 'GET') {
+        $sendJson(200, [
+            'ok' => true,
+            'prompts' => $fertilityPrompts->getAll($context),
+            'defaults' => FertilityPromptStore::defaults(),
+        ]);
         return;
     }
 
@@ -156,6 +180,27 @@ try {
             'skipped' => $totalSkipped,
             'stats' => $catalog->stats($context),
         ]);
+        return;
+    }
+
+    if ($action === 'fertility_prompts' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Expected JSON body of prompt overrides.']);
+            return;
+        }
+        $saved = $fertilityPrompts->save($context, $body);
+        $sendJson(200, ['ok' => true, 'prompts' => $saved]);
+        return;
+    }
+
+    if ($action === 'fertility_prompts_reset' && $method === 'POST') {
+        $defaults = $fertilityPrompts->reset($context);
+        $sendJson(200, ['ok' => true, 'prompts' => $defaults]);
         return;
     }
 

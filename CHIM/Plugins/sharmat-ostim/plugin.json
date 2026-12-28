@@ -2,8 +2,8 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "0.2.0",
-    "description": "Sentiment-gated OStim Standalone intimacy and affection actions for CHIM 4, with active-scene locks, mouth-busy gating, lifecycle context events, and an uploadable OStim scene database so NPCs know the exact position and act. No AIAgent.esp or CHIM core edits.",
+    "version": "0.3.0",
+    "description": "Sentiment-gated OStim Standalone intimacy and affection actions for CHIM 4, with active-scene locks, mouth-busy gating, lifecycle context events, an uploadable OStim scene database, and Fertility Mode Reloaded / FMR NG integration. No AIAgent.esp or CHIM core edits.",
     "authors": [
         {
             "name": "Francisco-boop-001"
@@ -25,7 +25,7 @@
         }
     },
     "page": {
-        "title": "OStim Scenes",
+        "title": "OStim & Fertility",
         "url": "web/index.php",
         "icon": "🎭",
         "frame": "shell"
@@ -117,6 +117,58 @@
             "max": 100,
             "label": "Maximum Negative Sentiment Before Refusal",
             "group": "Sentiment Thresholds"
+        },
+        "fertility_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Fertility Mode Bridge",
+            "group": "Fertility Mode"
+        },
+        "fertility_cycle_prompts": {
+            "type": "boolean",
+            "default": true,
+            "label": "Include Cycle Phase Prompts",
+            "group": "Fertility Mode"
+        },
+        "fertility_event_window_seconds": {
+            "type": "integer",
+            "default": 1800,
+            "min": 60,
+            "max": 21600,
+            "label": "Fertility Event Window Seconds",
+            "group": "Fertility Mode"
+        },
+        "fertility_turn_reactions": {
+            "type": "boolean",
+            "default": true,
+            "label": "Allow Fertility Dialogue Turns",
+            "group": "Fertility Mode"
+        },
+        "fertility_turn_cooldown_seconds": {
+            "type": "integer",
+            "default": 30,
+            "min": 0,
+            "max": 300,
+            "label": "Fertility Turn Cooldown Seconds",
+            "group": "Fertility Mode"
+        },
+        "fertility_family_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Family Lineage",
+            "group": "Fertility Mode"
+        },
+        "fertility_tragedy_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Tragedy And Loss Prompts",
+            "group": "Fertility Mode"
+        },
+        "fertility_lineage_path": {
+            "type": "string",
+            "default": "",
+            "label": "Lineage File Path",
+            "group": "Fertility Mode"
         }
     },
     "actions": {
@@ -332,6 +384,122 @@
             "roles": ["initiator", "partner", "third", "fourth", "fifth"],
             "visible_to_npcs": true,
             "lifetime_hours": 6
+        },
+        "fertility_status": {
+            "description": "An NPC's Fertility Mode pregnancy, recovery, cycle phase, or cleared status changed.",
+            "fields": {
+                "stage": {
+                    "type": "string",
+                    "description": "Current stage: pregnant, recovery, cycle, or cleared."
+                },
+                "progress": {
+                    "type": "integer",
+                    "description": "Pregnancy progress percentage (0 to 100)."
+                },
+                "recovery_day": {
+                    "type": "integer",
+                    "description": "Postpartum recovery day when applicable."
+                },
+                "cycle_phase": {
+                    "type": "string",
+                    "description": "Cycle phase: menses, follicular, ovulation, or pms."
+                },
+                "father_name": {
+                    "type": "string",
+                    "description": "Father's display name when known."
+                }
+            },
+            "roles": ["mother"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 24
+        },
+        "fertility_conception": {
+            "description": "An NPC conceived a child in Fertility Mode.",
+            "fields": {
+                "father_name": {
+                    "type": "string",
+                    "description": "Father's display name when known."
+                },
+                "mother_name": {
+                    "type": "string",
+                    "description": "Mother's display name."
+                }
+            },
+            "roles": ["mother"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 24
+        },
+        "fertility_labor": {
+            "description": "An NPC went into labor and gave birth in Fertility Mode.",
+            "fields": {
+                "tracking_index": {
+                    "type": "integer",
+                    "description": "Fertility Mode actor tracking index."
+                }
+            },
+            "roles": ["mother"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 24
+        },
+        "fertility_baby_stress": {
+            "description": "A Fertility Mode baby stress, relief, injury, or milestone event occurred.",
+            "fields": {
+                "event_kind": {
+                    "type": "string",
+                    "description": "Event kind: stress, relief, damage, or status."
+                },
+                "cause": {
+                    "type": "string",
+                    "description": "Hazard or milestone cause."
+                },
+                "severity": {
+                    "type": "integer",
+                    "description": "Event severity or damage value."
+                },
+                "health_pct": {
+                    "type": "integer",
+                    "description": "Baby health percentage."
+                }
+            },
+            "roles": ["mother"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 12
+        },
+        "fertility_baby_loss": {
+            "description": "A Fertility Mode pregnancy or infant loss occurred (miscarriage, death, or abortion).",
+            "fields": {
+                "event_kind": {
+                    "type": "string",
+                    "description": "Event kind: miscarriage, baby_death, or aborted."
+                },
+                "cause": {
+                    "type": "string",
+                    "description": "Reported cause of loss."
+                }
+            },
+            "roles": ["mother"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 48
+        },
+        "fertility_tragedy": {
+            "description": "A Fertility Mode mother death or child tragedy occurred.",
+            "fields": {
+                "event_kind": {
+                    "type": "string",
+                    "description": "Event kind: mother_death or baby_tragedy."
+                },
+                "kind": {
+                    "type": "string",
+                    "description": "Tragedy subtype."
+                },
+                "killer_name": {
+                    "type": "string",
+                    "description": "Killer display name when known."
+                }
+            },
+            "roles": ["mother", "killer"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 72
         }
     }
 }

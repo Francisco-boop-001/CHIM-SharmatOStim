@@ -1,7 +1,7 @@
 <?php
 
 /**
- * CHIM 4 embedded management UI for the ShARMAT OStim scene database.
+ * CHIM 4 embedded management UI for ShARMAT OStim & Fertility Mode Reloaded.
  * Rendered inside CHIM's page shell ("frame": "shell") at /ui/plugin/sharmat-ostim/web/index.php.
  */
 declare(strict_types=1);
@@ -19,9 +19,24 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
       box-sizing: border-box;
     }
     .so-app * { box-sizing: border-box; }
-    .so-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 16px; }
+    .so-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
     .so-title { margin: 0; font-size: 1.45rem; font-weight: 650; color: #f4f5fa; }
     .so-sub { margin: 4px 0 0; font-size: 0.9rem; color: #9ea6bd; }
+    .so-tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid #2b3248; padding-bottom: 10px; }
+    .so-tab {
+      padding: 8px 16px;
+      border-radius: 7px;
+      border: 1px solid #2f3854;
+      background: #171b27;
+      color: #aab3cb;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .so-tab:hover { background: #22283a; color: #e8ecf6; }
+    .so-tab.active { background: #4a63d8; border-color: #5b74e8; color: #fff; }
+    .so-panel { display: none; }
+    .so-panel.active { display: block; }
     .so-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
     .so-stat {
       background: #1a1f2e;
@@ -39,6 +54,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
       margin-bottom: 16px;
     }
     .so-card h3 { margin: 0 0 10px; font-size: 1rem; color: #f0f2f8; }
+    .so-card h4 { margin: 14px 0 8px; font-size: 0.88rem; color: #c7d1ec; text-transform: uppercase; letter-spacing: 0.04em; }
     .so-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
     .so-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
     .so-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
@@ -51,8 +67,10 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
       padding: 7px 10px;
       font-size: 0.88rem;
       font-family: inherit;
+      width: 100%;
     }
-    .so-textarea { min-height: 76px; resize: vertical; }
+    .so-textarea { min-height: 70px; resize: vertical; }
+    .so-textarea-sm { min-height: 50px; }
     .so-btn {
       display: inline-flex;
       align-items: center;
@@ -121,119 +139,177 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
     .so-badge.custom { background: #264838; color: #9be8c1; }
     .so-badge.imported_map { background: #3e2e5c; color: #d9c1ff; }
     .so-badge.merged { background: #28425c; color: #a7d5ff; }
+    .so-badge.pregnant { background: #593550; color: #ffcae8; }
+    .so-badge.recovery { background: #284c4c; color: #a8f0e8; }
+    .so-badge.cycle { background: #494127; color: #ffe7a3; }
     .so-desc { max-width: 520px; color: #dde2ee; line-height: 1.4; }
     .so-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 0.84rem; color: #a5aec4; }
   </style>
 
   <div class="so-head">
     <div>
-      <h2 class="so-title">ShARMAT OStim Scene Database</h2>
-      <p class="so-sub">Browse, edit, and upload OStim scene descriptions so NPCs know the exact position and act in play.</p>
+      <h2 class="so-title">ShARMAT OStim &amp; Fertility</h2>
+      <p class="so-sub">Manage OStim scene descriptions and Fertility Mode Reloaded / FMR NG state &amp; prompt templates.</p>
     </div>
     <div class="so-row">
-      <a class="so-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export JSON Backup</a>
+      <a class="so-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export Scenes JSON</a>
     </div>
   </div>
 
-  <div class="so-stats">
-    <div class="so-stat"><div class="so-stat-val" id="so-stat-total">—</div><div class="so-stat-lbl">Total Scenes</div></div>
-    <div class="so-stat"><div class="so-stat-val" id="so-stat-custom">—</div><div class="so-stat-lbl">Custom Edits</div></div>
-    <div class="so-stat"><div class="so-stat-val" id="so-stat-map">—</div><div class="so-stat-lbl">Imported Prose</div></div>
-    <div class="so-stat"><div class="so-stat-val" id="so-stat-ostim">—</div><div class="so-stat-lbl">OStim JSON / Merged</div></div>
-    <div class="so-stat"><div class="so-stat-val" id="so-stat-packs">—</div><div class="so-stat-lbl">Modpacks</div></div>
+  <div class="so-tabs">
+    <button type="button" class="so-tab active" data-tab="scenes">OStim Scenes</button>
+    <button type="button" class="so-tab" data-tab="fertility">Fertility &amp; Pregnancy</button>
   </div>
 
-  <div class="so-card">
-    <h3>Import / Upload More Scenes</h3>
-    <div class="so-row">
-      <label class="so-btn so-btn-primary">
-        Import OStim <code>scenes</code> Folder
-        <input id="so-folder-input" class="so-file-hidden" type="file" webkitdirectory multiple>
-      </label>
-      <label class="so-btn">
-        Upload JSON / Bundle / ZIP / CSV
-        <input id="so-file-input" class="so-file-hidden" type="file" accept=".json,.zip,.csv" multiple>
-      </label>
-      <label class="so-check">
-        <input id="so-overwrite" type="checkbox">
-        Overwrite existing custom edits
-      </label>
+  <!-- ==================== TAB 1: OSTIM SCENES ==================== -->
+  <div id="so-panel-scenes" class="so-panel active">
+    <div class="so-stats">
+      <div class="so-stat"><div class="so-stat-val" id="so-stat-total">—</div><div class="so-stat-lbl">Total Scenes</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="so-stat-custom">—</div><div class="so-stat-lbl">Custom Edits</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="so-stat-map">—</div><div class="so-stat-lbl">Imported Prose</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="so-stat-ostim">—</div><div class="so-stat-lbl">OStim JSON / Merged</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="so-stat-packs">—</div><div class="so-stat-lbl">Modpacks</div></div>
     </div>
-    <div class="so-progress-wrap" id="so-progress-wrap"><div class="so-progress-bar" id="so-progress-bar"></div></div>
-    <div class="so-status" id="so-import-status"></div>
-    <p class="so-note">
-      JSON bundles (including large merged files and <code>scene_defaults.json</code> maps) and whole OStim <code>scenes</code> folders are chunked locally in your browser in 250-scene batches, so PHP's upload size limit does not apply. Add any new animation pack anytime — custom edits are preserved unless you check overwrite.
-    </p>
-  </div>
 
-  <div class="so-card">
-    <h3 id="so-form-heading">Add / Edit Scene</h3>
-    <div class="so-grid-2">
-      <div class="so-field">
-        <label for="so-edit-id">Scene ID *</label>
-        <input id="so-edit-id" class="so-input" type="text" placeholder="e.g. OStim2PMissionaryMF">
-      </div>
-      <div class="so-field">
-        <label for="so-edit-name">Display Name</label>
-        <input id="so-edit-name" class="so-input" type="text" placeholder="e.g. Missionary">
-      </div>
-      <div class="so-field">
-        <label for="so-edit-modpack">Modpack</label>
-        <input id="so-edit-modpack" class="so-input" type="text" placeholder="e.g. OStim">
-      </div>
-      <div class="so-field">
-        <label for="so-edit-furniture">Furniture</label>
-        <input id="so-edit-furniture" class="so-input" type="text" placeholder="e.g. bed, chair, table (optional)">
-      </div>
-    </div>
-    <div class="so-field">
-      <label for="so-edit-desc">Description (supports <code>{actor0}</code>, <code>{actor1}</code>, <code>{actor2}</code>)</label>
-      <textarea id="so-edit-desc" class="so-textarea" placeholder="{actor0} and {actor1} are ..."></textarea>
-    </div>
-    <div class="so-preview" id="so-edit-preview">Preview will appear here using sample names: Hawke, Twilla, Rikke.</div>
-    <div class="so-row">
-      <button type="button" class="so-btn so-btn-primary" id="so-save-btn">Save Scene</button>
-      <button type="button" class="so-btn" id="so-clear-btn">Clear Form</button>
-      <span class="so-status" id="so-form-status" style="margin-top:0;"></span>
-    </div>
-  </div>
-
-  <div class="so-card">
-    <h3>Existing Scenes</h3>
-    <div class="so-row" style="margin-bottom: 12px;">
-      <input id="so-search" class="so-input" style="flex:1; min-width:220px;" type="text" placeholder="Search by scene ID, name, or description...">
-      <select id="so-filter-modpack" class="so-select"><option value="">All Modpacks</option></select>
-      <select id="so-filter-source" class="so-select">
-        <option value="">All Sources</option>
-        <option value="custom">Custom</option>
-        <option value="imported_map">Imported Prose</option>
-        <option value="merged">Merged</option>
-        <option value="imported_ostim">OStim JSON</option>
-        <option value="imported_csv">CSV</option>
-      </select>
-      <button type="button" class="so-btn" id="so-filter-reset">Clear Filters</button>
-    </div>
-    <div class="so-table-wrap">
-      <table class="so-table">
-        <thead>
-          <tr>
-            <th style="width:240px;">Scene ID</th>
-            <th style="width:140px;">Name / Pack</th>
-            <th style="width:110px;">Source</th>
-            <th>Description</th>
-            <th style="width:120px;">Actions</th>
-          </tr>
-        </thead>
-        <tbody id="so-tbody">
-          <tr><td colspan="5" style="color:#959eb8;">Loading scenes...</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="so-pager">
-      <span id="so-pager-info">—</span>
+    <div class="so-card">
+      <h3>Import / Upload More Scenes</h3>
       <div class="so-row">
-        <button type="button" class="so-btn so-btn-sm" id="so-prev">Prev</button>
-        <button type="button" class="so-btn so-btn-sm" id="so-next">Next</button>
+        <label class="so-btn so-btn-primary">
+          Upload File (.json / .zip / .csv)
+          <input id="so-file-input" class="so-file-hidden" type="file" accept=".json,.zip,.csv" multiple>
+        </label>
+        <label class="so-btn">
+          Import Folder (OStim <code>scenes/</code>)
+          <input id="so-folder-input" class="so-file-hidden" type="file" webkitdirectory multiple>
+        </label>
+        <label class="so-check">
+          <input id="so-overwrite" type="checkbox">
+          Overwrite existing custom edits
+        </label>
+      </div>
+      <div class="so-progress-wrap" id="so-progress-wrap"><div class="so-progress-bar" id="so-progress-bar"></div></div>
+      <div class="so-status" id="so-import-status"></div>
+      <p class="so-note">
+        Use <strong>Upload File</strong> for a <code>.json</code> bundle (including large merged files and <code>scene_defaults.json</code> maps), <code>.zip</code>, or <code>.csv</code>. Use <strong>Import Folder</strong> when pointing directly at an animation pack's <code>SKSE\Plugins\OStim\scenes</code> directory. JSON is chunked locally in 250-scene batches, bypassing PHP's upload size limit.
+      </p>
+    </div>
+
+    <div class="so-card">
+      <h3 id="so-form-heading">Add / Edit Scene</h3>
+      <div class="so-grid-2">
+        <div class="so-field">
+          <label for="so-edit-id">Scene ID *</label>
+          <input id="so-edit-id" class="so-input" type="text" placeholder="e.g. OStim2PMissionaryMF">
+        </div>
+        <div class="so-field">
+          <label for="so-edit-name">Display Name</label>
+          <input id="so-edit-name" class="so-input" type="text" placeholder="e.g. Missionary">
+        </div>
+        <div class="so-field">
+          <label for="so-edit-modpack">Modpack</label>
+          <input id="so-edit-modpack" class="so-input" type="text" placeholder="e.g. OStim">
+        </div>
+        <div class="so-field">
+          <label for="so-edit-furniture">Furniture</label>
+          <input id="so-edit-furniture" class="so-input" type="text" placeholder="e.g. bed, chair, table (optional)">
+        </div>
+      </div>
+      <div class="so-field">
+        <label for="so-edit-desc">Description (supports <code>{actor0}</code>, <code>{actor1}</code>, <code>{actor2}</code>)</label>
+        <textarea id="so-edit-desc" class="so-textarea" placeholder="{actor0} and {actor1} are ..."></textarea>
+      </div>
+      <div class="so-preview" id="so-edit-preview">Preview will appear here using sample names: Hawke, Twilla, Rikke.</div>
+      <div class="so-row">
+        <button type="button" class="so-btn so-btn-primary" id="so-save-btn">Save Scene</button>
+        <button type="button" class="so-btn" id="so-clear-btn">Clear Form</button>
+        <span class="so-status" id="so-form-status" style="margin-top:0;"></span>
+      </div>
+    </div>
+
+    <div class="so-card">
+      <h3>Existing Scenes</h3>
+      <div class="so-row" style="margin-bottom: 12px;">
+        <input id="so-search" class="so-input" style="flex:1; min-width:220px;" type="text" placeholder="Search by scene ID, name, or description...">
+        <select id="so-filter-modpack" class="so-select" style="width:auto; min-width:160px;"><option value="">All Modpacks</option></select>
+        <select id="so-filter-source" class="so-select" style="width:auto; min-width:150px;">
+          <option value="">All Sources</option>
+          <option value="custom">Custom</option>
+          <option value="imported_map">Imported Prose</option>
+          <option value="merged">Merged</option>
+          <option value="imported_ostim">OStim JSON</option>
+          <option value="imported_csv">CSV</option>
+        </select>
+        <button type="button" class="so-btn" id="so-filter-reset">Clear Filters</button>
+      </div>
+      <div class="so-table-wrap">
+        <table class="so-table">
+          <thead>
+            <tr>
+              <th style="width:240px;">Scene ID</th>
+              <th style="width:140px;">Name / Pack</th>
+              <th style="width:110px;">Source</th>
+              <th>Description</th>
+              <th style="width:120px;">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="so-tbody">
+            <tr><td colspan="5" style="color:#959eb8;">Loading scenes...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="so-pager">
+        <span id="so-pager-info">—</span>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-sm" id="so-prev">Prev</button>
+          <button type="button" class="so-btn so-btn-sm" id="so-next">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== TAB 2: FERTILITY & PREGNANCY ==================== -->
+  <div id="so-panel-fertility" class="so-panel">
+    <div class="so-card">
+      <div class="so-head" style="margin-bottom:10px;">
+        <div>
+          <h3 style="margin:0;">Tracked NPCs (Save Timeline)</h3>
+          <p class="so-note" style="margin:2px 0 0;">Updated automatically from Fertility Mode Reloaded (<code>FMR_ImmersiveEffectsUpdate</code>, conception, labor) and FMR NG events. Persists across save reloads.</p>
+        </div>
+        <button type="button" class="so-btn" id="fert-refresh-btn">Refresh</button>
+      </div>
+      <div class="so-table-wrap">
+        <table class="so-table">
+          <thead>
+            <tr>
+              <th style="width:180px;">NPC</th>
+              <th style="width:140px;">Stage</th>
+              <th style="width:160px;">Detail</th>
+              <th style="width:160px;">Father</th>
+              <th>Recent Events</th>
+            </tr>
+          </thead>
+          <tbody id="fert-tbody">
+            <tr><td colspan="5" style="color:#959eb8;">No fertility events received in this save yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="so-card">
+      <h3>FMR NG Dynasty Lineage (<code>FMRNG_Lineage.json</code>)</h3>
+      <div id="fert-lineage-box" class="so-note" style="margin:0;">Checking...</div>
+    </div>
+
+    <div class="so-card">
+      <h3>Prompt Templates</h3>
+      <p class="so-note" style="margin-top:0;">
+        Placeholders: <code>{npc}</code>, <code>{player}</code>, <code>{father}</code>, <code>{father_clause}</code>, <code>{mother}</code>, <code>{progress}</code>, <code>{recovery_day}</code>, <code>{cause}</code>, <code>{health}</code>, <code>{children}</code>. Leave any field blank to fall back to the built-in default.
+      </p>
+      <div id="fert-prompts-form"></div>
+      <div class="so-row" style="margin-top:12px;">
+        <button type="button" class="so-btn so-btn-primary" id="fert-save-btn">Save Prompts</button>
+        <button type="button" class="so-btn so-btn-danger" id="fert-reset-btn">Reset to Defaults</button>
+        <span class="so-status" id="fert-prompt-status" style="margin-top:0;"></span>
       </div>
     </div>
   </div>
@@ -244,7 +320,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
   const root = document.getElementById('sharmat-scenes-app');
   if (!root) return;
   const API = root.dataset.api;
-  const state = { page: 1, pages: 1, perPage: 40, items: [] };
+  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false };
   const $ = (id) => document.getElementById(id);
 
   function esc(v) {
@@ -257,6 +333,19 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
     el.className = 'so-status' + (kind ? ' ' + kind : '');
   }
 
+  // ---- Tabs ----
+  document.querySelectorAll('.so-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.tab;
+      document.querySelectorAll('.so-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      document.querySelectorAll('.so-panel').forEach((p) => p.classList.toggle('active', p.id === 'so-panel-' + target));
+      if (target === 'fertility' && !state.fertLoaded) {
+        loadFertility();
+      }
+    });
+  });
+
+  // ---- OStim Scenes ----
   function setProgress(pct, show = true) {
     $('so-progress-wrap').style.display = show ? 'block' : 'none';
     $('so-progress-bar').style.width = Math.max(0, Math.min(100, pct)) + '%';
@@ -310,7 +399,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
     updateStats(data.stats);
 
     if (state.items.length === 0) {
-      $('so-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No scenes match the current filter. Import an OStim folder or upload a bundle above to get started.</td></tr>';
+      $('so-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No scenes match the current filter. Upload a JSON bundle or import an OStim folder above.</td></tr>';
     } else {
       $('so-tbody').innerHTML = state.items.map((row, idx) => {
         const sub = [row.name, row.modpack, row.furniture ? 'on ' + row.furniture : ''].filter(Boolean).join(' · ');
@@ -413,7 +502,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
         const text = await files[i].text();
         const parsed = JSON.parse(text);
         records.push(...extractRecordsFromParsedJson(parsed, files[i].name));
-      } catch (_) { /* skip malformed JSON */ }
+      } catch (_) {}
       if (i % 100 === 0) setStatus('so-import-status', `Parsed ${i + 1}/${files.length} files (${records.length} scenes)...`);
     }
     if (!records.length) {
@@ -546,6 +635,129 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
   });
   $('so-prev').addEventListener('click', () => loadList(Math.max(1, state.page - 1)));
   $('so-next').addEventListener('click', () => loadList(Math.min(state.pages, state.page + 1)));
+
+  // ---- Fertility & Pregnancy ----
+  const PROMPT_GROUPS = [
+    {
+      title: 'Pregnancy & Recovery Stages',
+      fields: [
+        ['tri1', 'First Trimester (1–33%)'],
+        ['tri2', 'Second Trimester (34–66%)'],
+        ['tri3', 'Third Trimester (67–90%)'],
+        ['fullterm', 'Full Term (91–100% / Overdue)'],
+        ['recovery', 'Postpartum Recovery (days 1–15)'],
+      ],
+    },
+    {
+      title: 'Cycle Phases (Follicular is neutral baseline)',
+      fields: [
+        ['cycle_menses', 'Menstruation'],
+        ['cycle_ovulation', 'Ovulation (Fertile Peak)'],
+        ['cycle_pms', 'Luteal / PMS'],
+      ],
+    },
+    {
+      title: 'Events',
+      fields: [
+        ['event_conception', 'Conception'],
+        ['event_labor', 'Labor & Birth'],
+        ['event_stress', 'Baby Stress'],
+        ['event_relief', 'Baby Relief'],
+        ['event_damage', 'Baby Injury / Danger'],
+        ['event_loss', 'Miscarriage / Baby Loss'],
+        ['event_tragedy', 'Witness Tragedy / Mother Death'],
+      ],
+    },
+    {
+      title: 'Family Lineage (Optional FMR NG)',
+      fields: [
+        ['family_parent', 'Parent Of Recorded Children'],
+        ['family_grown_child', 'Grown Child Returning As NPC'],
+      ],
+    },
+  ];
+
+  function renderPromptFields(prompts) {
+    $('fert-prompts-form').innerHTML = PROMPT_GROUPS.map((grp) => `
+      <h4>${esc(grp.title)}</h4>
+      ${grp.fields.map(([key, lbl]) => `
+        <div class="so-field">
+          <label for="fp-${esc(key)}">${esc(lbl)} <span class="so-id">(${esc(key)})</span></label>
+          <textarea id="fp-${esc(key)}" data-prompt-key="${esc(key)}" class="so-textarea so-textarea-sm">${esc(prompts[key] || '')}</textarea>
+        </div>
+      `).join('')}
+    `).join('');
+  }
+
+  async function loadFertility() {
+    state.fertLoaded = true;
+    const [stRes, prRes] = await Promise.all([
+      fetch(`${API}?action=fertility_state`, { credentials: 'same-origin' }),
+      fetch(`${API}?action=fertility_prompts`, { credentials: 'same-origin' }),
+    ]);
+    const stData = await stRes.json();
+    const prData = await prRes.json();
+
+    if (stData.ok) {
+      const actors = stData.actors || [];
+      if (!actors.length) {
+        $('fert-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No fertility events received in this save yet.</td></tr>';
+      } else {
+        $('fert-tbody').innerHTML = actors.map((a) => {
+          const detail = a.stage === 'pregnant' ? `${a.progress}%`
+            : a.stage === 'recovery' ? `Day ${a.recovery_day}`
+            : a.stage === 'cycle' ? (a.cycle_phase || 'baseline')
+            : '—';
+          const evs = (a.recent_events || []).slice(-3).reverse().map((ev) => `${ev.kind}${ev.cause ? ' (' + ev.cause + ')' : ''}`).join(', ');
+          return `<tr>
+            <td>${esc(a.name)}</td>
+            <td><span class="so-badge ${esc(a.stage)}">${esc(a.stage)}</span></td>
+            <td>${esc(detail)}</td>
+            <td>${esc(a.father_name || '—')}</td>
+            <td class="so-desc">${esc(evs || '—')}</td>
+          </tr>`;
+        }).join('');
+      }
+      const lin = stData.lineage || {};
+      $('fert-lineage-box').textContent = lin.found
+        ? `Detected ${lin.path} — ${lin.child_count} recorded child(ren), royal mode: ${lin.royal_mode ? 'on' : 'off'}.`
+        : 'Not detected — silently inactive until FMRNG_Lineage.json exists (or set Lineage File Path in plugin settings).';
+    }
+
+    if (prData.ok) {
+      renderPromptFields(prData.prompts || {});
+    }
+  }
+
+  $('fert-refresh-btn').addEventListener('click', loadFertility);
+  $('fert-save-btn').addEventListener('click', async () => {
+    const body = {};
+    document.querySelectorAll('[data-prompt-key]').forEach((el) => {
+      body[el.dataset.promptKey] = el.value;
+    });
+    const res = await fetch(`${API}?action=fertility_prompts`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      renderPromptFields(data.prompts || {});
+      setStatus('fert-prompt-status', 'Fertility prompt templates saved.', 'ok');
+    } else {
+      setStatus('fert-prompt-status', data.error || 'Save failed.', 'err');
+    }
+  });
+  $('fert-reset-btn').addEventListener('click', async () => {
+    if (!confirm('Reset all fertility prompt templates back to defaults?')) return;
+    const res = await fetch(`${API}?action=fertility_prompts_reset`, { method: 'POST', credentials: 'same-origin' });
+    const data = await res.json();
+    if (data.ok) {
+      renderPromptFields(data.prompts || {});
+      setStatus('fert-prompt-status', 'Reset to built-in defaults.', 'ok');
+    }
+  });
 
   loadList(1);
 })();
