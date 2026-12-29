@@ -24,6 +24,7 @@ use SharmatOStim\PromptRegistry;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
+use SharmatOStim\TuningStore;
 use SharmatOStim\WorkerLedger;
 use Throwable;
 
@@ -53,6 +54,7 @@ final class SharmatAction implements ActionProvider
         private readonly ?ArousalTracker $arousalTracker = null,
         private readonly ?WorkerLedger $workerLedger = null,
         private readonly ?PromptRegistry $prompts = null,
+        private readonly ?TuningStore $tuning = null,
     ) {
     }
 
@@ -87,6 +89,11 @@ final class SharmatAction implements ActionProvider
         if ($this->isDirectionAction && !(bool) $this->pluginContext->setting('allow_in_scene_direction')) {
             return null;
         }
+        if ($this->tuning !== null && !$this->tuning->isActionEnabled($this->pluginContext, $this->wireName)) {
+            return null;
+        }
+
+        $tuningMap = $this->tuning !== null ? $this->tuning->getAll($this->pluginContext) : TuningStore::defaults();
 
         $profile = ($this->profileStore !== null && (bool) $this->pluginContext->setting('intimacy_profiles_enabled'))
             ? $this->profileStore->get($this->pluginContext, $context->npcCharacterId)
@@ -124,12 +131,15 @@ final class SharmatAction implements ActionProvider
                 $vector,
                 self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
                 self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+                0,
+                $tuningMap,
             );
             if ((int) $ws['effective_price'] <= 0 || !empty($ws['can_proceed'])) {
                 return null;
             }
             $warmth = max((int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0));
-            if ($warmth < 65 && empty($thresholds['open_mode'])) {
+            $waiveMin = (int) ($tuningMap['worker_waive_min_warmth'] ?? 65);
+            if ($warmth < $waiveMin && empty($thresholds['open_mode'])) {
                 return null;
             }
             return $this->resolveDescription();
@@ -140,7 +150,9 @@ final class SharmatAction implements ActionProvider
             }
             $love = (int) ($vector['Love'] ?? 0);
             $aff = (int) ($vector['Affection'] ?? 0);
-            return ($love >= 80 && $aff >= 75) ? $this->resolveDescription() : null;
+            $quitLove = (int) ($tuningMap['worker_quit_min_love'] ?? 80);
+            $quitAff = (int) ($tuningMap['worker_quit_min_affection'] ?? 75);
+            return ($love >= $quitLove && $aff >= $quitAff) ? $this->resolveDescription() : null;
         }
 
         $arousal = 0;
@@ -152,7 +164,14 @@ final class SharmatAction implements ActionProvider
 
         $witnessCount = 0;
         if ($thresholds['enforce_privacy_witnesses']) {
-            $w = SentimentGate::countWitnesses($context, $this->pluginContext, $context->npcCharacterId, $context->npcName);
+            $w = SentimentGate::countWitnesses(
+                $context,
+                $this->pluginContext,
+                $context->npcCharacterId,
+                $context->npcName,
+                (float) ($tuningMap['witness_distance_max'] ?? 750),
+                (bool) ($tuningMap['witness_ignore_creatures'] ?? true),
+            );
             $witnessCount = $w['count'];
         }
 
@@ -166,6 +185,8 @@ final class SharmatAction implements ActionProvider
                 $vector,
                 self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
                 self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+                0,
+                $tuningMap,
             );
             $workerUnpaidBlock = empty($ws['can_proceed']);
         }
@@ -184,6 +205,7 @@ final class SharmatAction implements ActionProvider
             $arousal,
             $witnessCount,
             $workerUnpaidBlock,
+            $tuningMap,
         );
 
         return $allowed ? $this->resolveDescription() : null;
@@ -229,7 +251,8 @@ final class SharmatAction implements ActionProvider
                 $this->intimacyMemory->recordRefusal($this->pluginContext, 0, $npcName, $finalReason);
             }
             if ($this->arousalTracker !== null && $npcName !== '') {
-                $this->arousalTracker->addGain($this->pluginContext, 0, $npcName, -25);
+                $penalty = $this->tuning !== null ? abs($this->tuning->getInt($this->pluginContext, 'arousal_refusal_penalty', 25)) : 25;
+                $this->arousalTracker->addGain($this->pluginContext, 0, $npcName, -$penalty);
             }
             return ActionOutcome::accepted(null, [
                 'refused' => true,

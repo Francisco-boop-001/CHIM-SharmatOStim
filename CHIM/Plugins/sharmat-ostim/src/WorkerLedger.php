@@ -29,8 +29,9 @@ final class WorkerLedger
      *
      * @param array<string, mixed> $profile
      * @param array<string, int>|null $vector
+     * @param array<string, bool|int> $tuning
      */
-    public static function effectivePrice(array $profile, ?array $vector, bool $affinityDiscounts = true): int
+    public static function effectivePrice(array $profile, ?array $vector, bool $affinityDiscounts = true, array $tuning = []): int
     {
         $base = max(0, (int) ($profile['worker_price_gold'] ?? 150));
         if ($base === 0 || !$affinityDiscounts || $vector === null) {
@@ -38,14 +39,32 @@ final class WorkerLedger
         }
         $love = (int) ($vector['Love'] ?? 0);
         $affection = (int) ($vector['Affection'] ?? 0);
-        if (max($love, $affection) >= 80) {
-            return intdiv($base, 2); // 50% off for deeply bonded partners
+
+        $t3Warmth = (int) ($tuning['worker_discount_tier3_warmth'] ?? 80);
+        $t3Pct = max(0, min(95, (int) ($tuning['worker_discount_tier3_pct'] ?? 50)));
+        $t2Aff = (int) ($tuning['worker_discount_tier2_affection'] ?? 60);
+        $t2Pct = max(0, min(95, (int) ($tuning['worker_discount_tier2_pct'] ?? 20)));
+        $t1Aff = (int) ($tuning['worker_discount_tier1_affection'] ?? 40);
+        $t1Pct = max(0, min(95, (int) ($tuning['worker_discount_tier1_pct'] ?? 10)));
+
+        $applyPct = static function (int $amount, int $pct): int {
+            if ($pct <= 0) {
+                return $amount;
+            }
+            if ($pct === 50) {
+                return intdiv($amount, 2);
+            }
+            return max(0, (int) round($amount * ((100 - $pct) / 100)));
+        };
+
+        if (max($love, $affection) >= $t3Warmth) {
+            return $applyPct($base, $t3Pct);
         }
-        if ($affection >= 60) {
-            return (int) round($base * 0.8); // 20% off
+        if ($affection >= $t2Aff) {
+            return $applyPct($base, $t2Pct);
         }
-        if ($affection >= 40) {
-            return (int) round($base * 0.9); // 10% off
+        if ($affection >= $t1Aff) {
+            return $applyPct($base, $t1Pct);
         }
         return $base;
     }
@@ -70,6 +89,7 @@ final class WorkerLedger
      *
      * @param array<string, mixed> $profile
      * @param array<string, int>|null $vector
+     * @param array<string, bool|int> $tuning
      * @return array<string, mixed>
      */
     public function getState(
@@ -81,10 +101,11 @@ final class WorkerLedger
         bool $affinityDiscounts = true,
         int $paidWindowSec = 900,
         int $nowUnix = 0,
+        array $tuning = [],
     ): array {
         $now = $nowUnix > 0 ? $nowUnix : time();
         $window = max(60, $paidWindowSec);
-        $effective = self::effectivePrice($profile, $vector, $affinityDiscounts);
+        $effective = self::effectivePrice($profile, $vector, $affinityDiscounts, $tuning);
         $basePrice = max(0, (int) ($profile['worker_price_gold'] ?? 150));
 
         $all = $this->readAll($context);
@@ -138,6 +159,7 @@ final class WorkerLedger
      *
      * @param array<string, mixed> $profile
      * @param array<string, int>|null $vector
+     * @param array<string, bool|int> $tuning
      * @return array<string, mixed>
      */
     public function recordGoldReceived(
@@ -151,14 +173,15 @@ final class WorkerLedger
         int $paidWindowSec = 900,
         int $gamets = 0,
         int $nowUnix = 0,
+        array $tuning = [],
     ): array {
         $name = trim($name);
         if ($goldCount <= 0 || ($characterId <= 0 && $name === '')) {
-            return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $nowUnix);
+            return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $nowUnix, $tuning);
         }
         $now = $nowUnix > 0 ? $nowUnix : time();
         $window = max(60, $paidWindowSec);
-        $effective = self::effectivePrice($profile, $vector, $affinityDiscounts);
+        $effective = self::effectivePrice($profile, $vector, $affinityDiscounts, $tuning);
 
         $all = $this->readAll($context);
         $key = self::findOrCreateKey($all, $characterId, $name);
@@ -170,10 +193,10 @@ final class WorkerLedger
         $lastAmt = (int) ($rec['last_receipt_amount'] ?? 0);
         if ($lastAmt === $goldCount) {
             if ($gamets > 0 && $lastG > 0 && abs($gamets - $lastG) <= self::DEDUPE_GAMETS_WINDOW) {
-                return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $now);
+                return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $now, $tuning);
             }
             if ($gamets === 0 && $lastU > 0 && abs($now - $lastU) <= self::DEDUPE_UNIX_WINDOW) {
-                return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $now);
+                return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $now, $tuning);
             }
         }
 
@@ -205,7 +228,7 @@ final class WorkerLedger
         $all[$key] = $rec;
         $this->writeAll($context, $all);
 
-        return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $now);
+        return $this->getState($context, $characterId, $name, $profile, $vector, $affinityDiscounts, $paidWindowSec, $now, $tuning);
     }
 
     /**

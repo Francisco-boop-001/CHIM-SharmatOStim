@@ -6,6 +6,8 @@
  */
 declare(strict_types=1);
 
+use SharmatOStim\Actions\ActionCatalog;
+use SharmatOStim\Actions\SharmatAction;
 use SharmatOStim\ArousalTracker;
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityPromptStore;
@@ -16,9 +18,11 @@ use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\PromptRegistry;
 use SharmatOStim\SceneCatalog;
 use SharmatOStim\SceneImportParser;
+use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaPromptStore;
 use SharmatOStim\SkoomaTracker;
 use SharmatOStim\SpeakStyleStore;
+use SharmatOStim\TuningStore;
 use SharmatOStim\WorkerLedger;
 
 $catalog = new SceneCatalog();
@@ -29,6 +33,7 @@ $profileStore = new IntimacyProfileStore();
 $intimacyMemory = new IntimacyMemory();
 $styleStore = new SpeakStyleStore();
 $promptRegistry = new PromptRegistry();
+$tuningStore = new TuningStore();
 $profileGenerator = new IntimacyProfileGenerator($profileStore, null, $styleStore, $promptRegistry);
 $skoomaTracker = new SkoomaTracker();
 $skoomaPrompts = new SkoomaPromptStore();
@@ -150,7 +155,7 @@ try {
             'memory' => $intimacyMemory->findForActor($context, $cid, $name),
             'skooma' => $skoomaTracker->getActorState($context, $cid, $name),
             'arousal' => $arousalTracker->getState($context, $cid, $name, 0, $decay),
-            'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile ?? [], null, false, $window),
+            'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile ?? [], null, false, $window, 0, $tuningStore->getAll($context)),
             'tag_banks' => $profileStore->getTagBanks($context),
             'speak_styles' => array_values($styleStore->all($context)),
             'enums' => [
@@ -225,12 +230,23 @@ try {
         return;
     }
 
+    if ($action === 'tuning_catalog' && $method === 'GET') {
+        $sendJson(200, [
+            'ok' => true,
+            'categories' => TuningStore::categories(),
+            'items' => $tuningStore->listForUi($context),
+            'overrides' => $tuningStore->getOverrides($context),
+        ]);
+        return;
+    }
+
     if ($action === 'export_customizations' && $method === 'GET') {
         $bundle = [
             'format' => 'sharmat-ostim-customizations',
-            'version' => '0.9.0',
+            'version' => '0.10.0',
             'exported_at' => gmdate('c'),
             'prompt_overrides' => $promptRegistry->getOverrides($context),
+            'tuning_overrides' => $tuningStore->getOverrides($context),
             'fertility_prompts' => $fertilityPrompts->getAll($context),
             'skooma_prompts' => $skoomaPrompts->getAll($context),
             'skooma_match_terms' => $skoomaPrompts->getMatchTerms($context),
@@ -704,11 +720,11 @@ try {
             $workerLedger->grantWaiver($context, $cid, $name, $window);
         } elseif ($op === 'pay_full') {
             $price = max(1, (int) ($profile['worker_price_gold'] ?? 150));
-            $workerLedger->recordGoldReceived($context, $cid, $name, $price, $profile, null, false, $window);
+            $workerLedger->recordGoldReceived($context, $cid, $name, $price, $profile, null, false, $window, 0, 0, $tuningStore->getAll($context));
         } else {
             $workerLedger->resetActor($context, $cid, $name);
         }
-        $sendJson(200, ['ok' => true, 'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile, null, false, $window)]);
+        $sendJson(200, ['ok' => true, 'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile, null, false, $window, 0, $tuningStore->getAll($context))]);
         return;
     }
 
@@ -796,15 +812,168 @@ try {
         return;
     }
 
+    if ($action === 'tuning_save') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Invalid JSON body.']);
+            return;
+        }
+        $updates = is_array($body['updates'] ?? null) ? $body['updates'] : $body;
+        $overrides = $tuningStore->saveOverrides($context, $updates);
+        $sendJson(200, ['ok' => true, 'overrides' => $overrides, 'saved' => count($updates)]);
+        return;
+    }
+
+    if ($action === 'tuning_reset') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true) ?: [];
+        $scope = strtolower(trim((string) ($body['scope'] ?? 'key')));
+        $key = trim((string) ($body['key'] ?? ''));
+        $category = trim((string) ($body['category'] ?? ''));
+        if ($scope === 'all') {
+            $tuningStore->resetAll($context);
+        } elseif ($scope === 'category' && $category !== '') {
+            $tuningStore->resetCategory($context, $category);
+        } elseif ($key !== '') {
+            $tuningStore->resetKey($context, $key);
+        }
+        $sendJson(200, ['ok' => true, 'overrides' => $tuningStore->getOverrides($context)]);
+        return;
+    }
+
+    if ($action === 'gate_simulate') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true) ?: [];
+        $tuning = $tuningStore->getAll($context);
+        $thresholds = SharmatAction::readThresholds($context);
+        $vector = is_array($body['vector'] ?? null) ? $body['vector'] : [
+            'Love' => 0, 'Affection' => 0, 'Desire' => 0, 'Trust' => 0,
+            'Distrust' => 0, 'Resentment' => 0, 'Fear' => 0, 'Hate' => 0, 'Contempt' => 0,
+        ];
+        foreach ($vector as $vk => $vv) {
+            $vector[$vk] = is_numeric($vv) ? max(0, min(100, (int) $vv)) : 0;
+        }
+        $profile = is_array($body['profile'] ?? null) ? $body['profile'] : [];
+        $inScene = !empty($body['in_scene']);
+        $arousal = max(0, min(100, (int) ($body['arousal'] ?? 0)));
+        $witnessCount = max(0, (int) ($body['witnesses'] ?? 0));
+        $skoomaStage = max(0, min(3, (int) ($body['skooma_stage'] ?? 0)));
+        $bargainBlocked = !empty($body['bargain_blocked']);
+        $workerPaid = !empty($body['worker_paid']);
+        $actorName = is_string($body['actor_name'] ?? null) && trim($body['actor_name']) !== ''
+            ? trim($body['actor_name'])
+            : 'Test NPC';
+
+        $results = [];
+        $sampleEff = null;
+        foreach (ActionCatalog::metadataForSimulator() as $meta) {
+            $name = $meta['name'];
+            $cat = $meta['category'];
+            if ($meta['in_scene_only'] && !$inScene) {
+                $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Only available during an active OStim scene.'];
+                continue;
+            }
+            if ($meta['out_of_scene_only'] && $inScene) {
+                $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Hidden while already inside an active OStim scene.'];
+                continue;
+            }
+            if ($meta['is_direction'] && !(bool) $context->setting('allow_in_scene_direction')) {
+                $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'In-scene direction setting is disabled.'];
+                continue;
+            }
+            if ($name === 'GiveFreeService') {
+                if (empty($profile['is_worker'])) {
+                    $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Only offered to adult worker NPCs.'];
+                    continue;
+                }
+                if ($workerPaid) {
+                    $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Session is already paid or waived.'];
+                    continue;
+                }
+                $warmth = max((int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0));
+                $waiveMin = (int) ($tuning['worker_waive_min_warmth'] ?? 65);
+                $enabled = !empty($tuning['enable_action_GiveFreeService']);
+                $ok = $enabled && ($warmth >= $waiveMin || !empty($thresholds['open_mode']));
+                $results[] = [
+                    'action' => $name,
+                    'category' => $cat,
+                    'allowed' => $ok,
+                    'reason' => !$enabled
+                        ? 'Action disabled in Gates & Rules.'
+                        : ($ok ? "Meets waiver warmth ({$warmth} >= {$waiveMin})." : "Needs Love/Affection >= {$waiveMin} (current {$warmth})."),
+                ];
+                continue;
+            }
+            if ($name === 'QuitProstitution') {
+                if (empty($profile['is_worker'])) {
+                    $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Only offered to adult worker NPCs.'];
+                    continue;
+                }
+                $love = (int) ($vector['Love'] ?? 0);
+                $aff = (int) ($vector['Affection'] ?? 0);
+                $quitLove = (int) ($tuning['worker_quit_min_love'] ?? 80);
+                $quitAff = (int) ($tuning['worker_quit_min_affection'] ?? 75);
+                $enabled = !empty($tuning['enable_action_QuitProstitution']);
+                $ok = $enabled && $love >= $quitLove && $aff >= $quitAff;
+                $results[] = [
+                    'action' => $name,
+                    'category' => $cat,
+                    'allowed' => $ok,
+                    'reason' => !$enabled
+                        ? 'Action disabled in Gates & Rules.'
+                        : ($ok ? "Meets quit thresholds (Love {$love} >= {$quitLove}, Affection {$aff} >= {$quitAff})." : "Needs Love >= {$quitLove} and Affection >= {$quitAff}."),
+                ];
+                continue;
+            }
+            $exp = SentimentGate::explain(
+                $cat, $actorName, $vector, $thresholds, $profile, $name,
+                $skoomaStage, $bargainBlocked, $arousal, $witnessCount, !$workerPaid, $tuning,
+            );
+            $sampleEff ??= $exp['effective'];
+            $results[] = [
+                'action' => $name,
+                'category' => $cat,
+                'allowed' => $exp['allowed'],
+                'reason' => $exp['reason'],
+            ];
+        }
+        $activeInjections = [];
+        foreach (TuningStore::schema() as $tk => $tmeta) {
+            if ($tmeta['category'] === 'injections' && $tmeta['type'] === 'bool') {
+                $activeInjections[] = ['key' => $tk, 'label' => $tmeta['label'], 'enabled' => (bool) ($tuning[$tk] ?? true)];
+            }
+        }
+        $sendJson(200, [
+            'ok' => true,
+            'effective' => $sampleEff,
+            'results' => $results,
+            'injections' => $activeInjections,
+        ]);
+        return;
+    }
+
     if ($action === 'import_customizations') {
         $body = json_decode($web->body(), true);
         if (!is_array($body)) {
             $sendJson(400, ['ok' => false, 'error' => 'Invalid JSON preset file.']);
             return;
         }
-        $counts = ['prompts' => 0, 'fertility' => 0, 'skooma' => 0, 'styles' => 0, 'tag_banks' => 0];
+        $counts = ['prompts' => 0, 'tuning' => 0, 'fertility' => 0, 'skooma' => 0, 'styles' => 0, 'tag_banks' => 0];
         if (is_array($body['prompt_overrides'] ?? null)) {
             $counts['prompts'] = count($promptRegistry->saveOverrides($context, $body['prompt_overrides']));
+        }
+        if (is_array($body['tuning_overrides'] ?? null)) {
+            $counts['tuning'] = count($tuningStore->saveOverrides($context, $body['tuning_overrides']));
         }
         if (is_array($body['fertility_prompts'] ?? null)) {
             $fertilityPrompts->save($context, $body['fertility_prompts']);

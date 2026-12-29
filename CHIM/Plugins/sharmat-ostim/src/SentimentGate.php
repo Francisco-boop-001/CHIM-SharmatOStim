@@ -88,7 +88,7 @@ final class SentimentGate
 
     /**
      * Counts living human/adult bystanders near the player/NPC (excluding the player,
-     * the answering NPC, creatures, dead actors, and far actors).
+     * the answering NPC, creatures when ignored, dead actors, and far actors).
      *
      * @return array{count: int, names: list<string>}
      */
@@ -97,6 +97,8 @@ final class SentimentGate
         PluginContext $context,
         ?int $npcCid,
         ?string $npcName,
+        float $maxDistance = 750.0,
+        bool $ignoreCreatures = true,
     ): array {
         $npcLower = strtolower(trim((string) ($npcName ?? '')));
         $names = [];
@@ -122,10 +124,10 @@ final class SentimentGate
                 if (!is_array($row)) {
                     continue;
                 }
-                if (!empty($row['dead']) || !empty($row['is_creature']) || !empty($row['far']) || !empty($row['player'])) {
+                if (!empty($row['dead']) || ($ignoreCreatures && !empty($row['is_creature'])) || !empty($row['far']) || !empty($row['player'])) {
                     continue;
                 }
-                if (isset($row['distance']) && is_numeric($row['distance']) && (float) $row['distance'] > 750.0) {
+                if (isset($row['distance']) && is_numeric($row['distance']) && (float) $row['distance'] > $maxDistance) {
                     continue;
                 }
                 $rcid = isset($row['character_id']) && is_numeric($row['character_id'])
@@ -154,10 +156,10 @@ final class SentimentGate
                     $addName((string) ($actor['name'] ?? ''));
                 }
                 foreach (is_array($worldNearby['others'] ?? null) ? $worldNearby['others'] : [] as $other) {
-                    if (!is_array($other) || !empty($other['dead']) || !empty($other['is_creature']) || !empty($other['far'])) {
+                    if (!is_array($other) || !empty($other['dead']) || ($ignoreCreatures && !empty($other['is_creature'])) || !empty($other['far'])) {
                         continue;
                     }
-                    if (isset($other['distance']) && is_numeric($other['distance']) && (float) $other['distance'] > 750.0) {
+                    if (isset($other['distance']) && is_numeric($other['distance']) && (float) $other['distance'] > $maxDistance) {
                         continue;
                     }
                     $addName((string) ($other['name'] ?? ''));
@@ -175,7 +177,7 @@ final class SentimentGate
      *
      * @param array<string, mixed>|null $profile
      */
-    public static function isPrivacyBlocked(?array $profile, int $witnessCount): bool
+    public static function isPrivacyBlocked(?array $profile, int $witnessCount, int $opportunisticMax = 2): bool
     {
         if ($witnessCount <= 0) {
             return false;
@@ -183,38 +185,241 @@ final class SentimentGate
         $pref = strtolower(trim((string) ($profile['privacy_preference'] ?? 'discreet')));
         return match ($pref) {
             'exhibitionist' => false,
-            'opportunistic' => $witnessCount >= 3,
+            'opportunistic' => $witnessCount > max(0, $opportunisticMax),
             default => true, // discreet
+        };
+    }
+
+    /**
+     * Full diagnostic evaluator returning allowed/blocked status, exact human-readable
+     * reason, and effective thresholds after bold/skooma/arousal modifiers.
+     *
+     * @param array<string, mixed> $thresholds
+     * @param array<string, int>|null $vector
+     * @param array<string, mixed>|null $profile
+     * @param array<string, bool|int> $tuning
+     * @return array{
+     *   allowed: bool,
+     *   reason: string,
+     *   effective: array{
+     *     min_hug: int,
+     *     min_kiss: int,
+     *     min_sex: int,
+     *     min_anal: int,
+     *     effective_desire: int,
+     *     arousal_bonus: int,
+     *     max_negative: int
+     *   }
+     * }
+     */
+    public static function explain(
+        string $category,
+        ?string $actorName,
+        ?array $vector,
+        array $thresholds,
+        ?array $profile = null,
+        ?string $actionName = null,
+        int $skoomaStage = 0,
+        bool $bargainBlocked = false,
+        int $arousal = 0,
+        int $witnessCount = 0,
+        bool $workerUnpaidBlock = false,
+        array $tuning = [],
+    ): array {
+        $arousalEnabled = (bool) ($thresholds['enable_arousal_warmup'] ?? false);
+        $arousalBonusPct = max(0, min(100, (int) ($tuning['arousal_desire_bonus_pct'] ?? 50)));
+        $arousalBonus = $arousalEnabled ? ArousalTracker::arousalBonusForDesire($arousal, $arousalBonusPct) : 0;
+
+        $boldMode = (bool) ($thresholds['bold_mode'] ?? false) || (bool) ($profile['is_bold'] ?? false);
+        $boldDiscountPct = max(0, min(90, (int) ($tuning['bold_mode_discount_pct'] ?? 50)));
+        $skoomaAffects = (bool) ($thresholds['skooma_affects_intimacy'] ?? false);
+        $sk1Drop = max(0, min(50, (int) ($tuning['skooma_l1_threshold_drop'] ?? 10)));
+        $sk2Drop = max(0, min(60, (int) ($tuning['skooma_l2_threshold_drop'] ?? 20)));
+        $sk2AnalDrop = max(0, min(50, (int) ($tuning['skooma_l2_anal_drop'] ?? 10)));
+        $oppMax = max(0, (int) ($tuning['opportunistic_max_witnesses'] ?? 2));
+        $witnessBlocksUndress = array_key_exists('witness_blocks_undress', $tuning) ? (bool) $tuning['witness_blocks_undress'] : true;
+
+        $baseHug = (int) ($thresholds['min_affection_hug'] ?? 15);
+        $baseKiss = (int) ($thresholds['min_affection_kiss'] ?? 35);
+        $baseSex = (int) ($thresholds['min_desire_sex'] ?? 45);
+        $baseAnal = (int) ($thresholds['min_trust_anal'] ?? 55);
+
+        $applyBold = static function (int $v) use ($boldMode, $boldDiscountPct): int {
+            if (!$boldMode) {
+                return $v;
+            }
+            return max(10, (int) floor(($v * (100 - $boldDiscountPct)) / 100));
+        };
+
+        $minHug = $applyBold($baseHug);
+        $minKiss = $applyBold($baseKiss);
+        $minSex = $applyBold($baseSex);
+        $minAnal = $applyBold($baseAnal);
+
+        if ($skoomaAffects) {
+            if ($skoomaStage === 1) {
+                $minHug = max(10, $minHug - $sk1Drop);
+                $minKiss = max(10, $minKiss - $sk1Drop);
+                $minSex = max(10, $minSex - $sk1Drop);
+            } elseif ($skoomaStage === 2) {
+                $minHug = max(10, $minHug - $sk2Drop);
+                $minKiss = max(10, $minKiss - $sk2Drop);
+                $minSex = max(10, $minSex - $sk2Drop);
+                $minAnal = max(20, $minAnal - $sk2AnalDrop);
+            }
+        }
+
+        $love = $vector !== null ? (int) ($vector['Love'] ?? 0) : 0;
+        $affection = $vector !== null ? (int) ($vector['Affection'] ?? 0) : 0;
+        $rawDesire = $vector !== null ? (int) ($vector['Desire'] ?? 0) : 0;
+        $desire = min(100, $rawDesire + $arousalBonus);
+        $trust = $vector !== null ? (int) ($vector['Trust'] ?? 0) : 0;
+        $maxNegative = $vector !== null ? max(
+            (int) ($vector['Distrust'] ?? 0),
+            (int) ($vector['Resentment'] ?? 0),
+            (int) ($vector['Fear'] ?? 0),
+            (int) ($vector['Hate'] ?? 0),
+            (int) ($vector['Contempt'] ?? 0),
+        ) : 0;
+
+        $eff = [
+            'min_hug' => $minHug,
+            'min_kiss' => $minKiss,
+            'min_sex' => $minSex,
+            'min_anal' => $minAnal,
+            'effective_desire' => $desire,
+            'arousal_bonus' => $arousalBonus,
+            'max_negative' => $maxNegative,
+        ];
+
+        $ok = static fn (string $reason): array => ['allowed' => true, 'reason' => $reason, 'effective' => $eff];
+        $no = static fn (string $reason): array => ['allowed' => false, 'reason' => $reason, 'effective' => $eff];
+
+        // Per-action global enable/disable toggle.
+        if ($actionName !== null && $actionName !== '') {
+            $toggleKey = 'enable_action_' . $actionName;
+            if (array_key_exists($toggleKey, $tuning) && !(bool) $tuning[$toggleKey]) {
+                return $no('Action disabled in Gates & Rules.');
+            }
+        }
+
+        if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
+            if ($actionName === 'RemoveClothes' && $witnessBlocksUndress && (bool) ($thresholds['enforce_privacy_witnesses'] ?? false)) {
+                if (self::isPrivacyBlocked($profile, $witnessCount, $oppMax)) {
+                    return $no("Blocked by privacy ({$witnessCount} witness(es) nearby).");
+                }
+            }
+            return $ok($category === self::CATEGORY_REFUSE ? 'Refusal action is always available.' : 'Always allowed in its context.');
+        }
+
+        // Non-bypassable safety invariant 1: protected minor.
+        if (self::isProtectedMinorName($actorName)) {
+            return $no('Hard-blocked protected minor actor.');
+        }
+
+        // Non-bypassable safety invariant 2: personal hard limit.
+        if ($profile !== null && $actionName !== null && IntimacyProfileStore::hasHardLimit($profile, $actionName)) {
+            return $no("Blocked by NPC personal hard limit ({$actionName}).");
+        }
+
+        // Non-bypassable safety invariant 3: asexual orientation on sexual acts.
+        $isSexualCat = in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true);
+        if ($profile !== null && strtolower((string) ($profile['orientation'] ?? '')) === 'asexual' && $isSexualCat) {
+            return $no('Blocked by NPC orientation (asexual).');
+        }
+
+        // Witness privacy gate.
+        $shouldCheckPrivacy = $actionName === 'RemoveClothes' ? $witnessBlocksUndress : $isSexualCat;
+        if ((bool) ($thresholds['enforce_privacy_witnesses'] ?? false)
+            && $shouldCheckPrivacy
+            && self::isPrivacyBlocked($profile, $witnessCount, $oppMax)) {
+            $pref = strtolower(trim((string) ($profile['privacy_preference'] ?? 'discreet')));
+            return $no("Blocked by {$pref} privacy ({$witnessCount} witness(es) nearby).");
+        }
+
+        $isWorker = (bool) ($profile['is_worker'] ?? false);
+        $skoomaBargain = !$bargainBlocked && (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
+
+        // Paid worker gate (Skooma L3 bargain overrides only if enabled and not stiffed).
+        if ((bool) ($thresholds['enforce_worker_payment'] ?? false) && $isWorker && $workerUnpaidBlock && $isSexualCat && !$skoomaBargain) {
+            return $no('Blocked: paid worker fee is unpaid or unwaived.');
+        }
+
+        if (empty($thresholds['use_sentiments'])) {
+            return $ok('Sentiment gating is disabled.');
+        }
+
+        $openMode = (bool) ($thresholds['open_mode'] ?? false);
+
+        if ($vector === null) {
+            if ($openMode) {
+                return $ok('Allowed by Open Desire mode (no sentiment data).');
+            }
+            if ($isWorker) {
+                return $ok('Allowed for adult worker (no sentiment data).');
+            }
+            if ($skoomaBargain && $category === self::CATEGORY_SEXUAL) {
+                return $ok('Allowed by Skooma Stage 3 bargain (no sentiment data).');
+            }
+            if (!empty($thresholds['allow_when_no_sentiment'])) {
+                return $ok('Allowed without sentiment data (setting enabled).');
+            }
+            if ($arousalEnabled && $arousal >= 60 && $category === self::CATEGORY_AFFECTION_LIGHT) {
+                return $ok("Allowed by high session arousal ({$arousal}).");
+            }
+            return $no('No sentiment data available.');
+        }
+
+        // Non-bypassable safety invariant 4: negative sentiment ceiling.
+        $maxNegBlock = (int) ($thresholds['max_negative_block'] ?? 60);
+        if ($maxNegative >= $maxNegBlock) {
+            return $no("Blocked by negative sentiment ceiling ({$maxNegative} >= {$maxNegBlock}).");
+        }
+
+        if ($openMode) {
+            return $ok('Allowed by Open Desire mode.');
+        }
+        if ($isWorker) {
+            return $ok('Allowed for adult worker (fee gate satisfied or disabled).');
+        }
+        if ($skoomaBargain && $category === self::CATEGORY_SEXUAL) {
+            return $ok('Allowed by Skooma Stage 3 withdrawal bargain.');
+        }
+
+        return match ($category) {
+            self::CATEGORY_AFFECTION_LIGHT => max($affection, $love) >= $minHug
+                ? $ok('Meets light affection threshold (max Affection/Love ' . max($affection, $love) . " >= {$minHug}).")
+                : $no('Needs Affection or Love >= ' . $minHug . ' (current max ' . max($affection, $love) . ').'),
+            self::CATEGORY_AFFECTION_DEEP => max($affection, $love, $desire) >= $minKiss
+                ? $ok('Meets deep affection threshold (max ' . max($affection, $love, $desire) . " >= {$minKiss}).")
+                : $no('Needs Affection/Love/Desire >= ' . $minKiss . ' (current max ' . max($affection, $love, $desire) . ').'),
+            self::CATEGORY_SEXUAL => (($desire >= $minSex) || ($love >= $minSex && $affection >= $minKiss))
+                ? $ok($desire >= $minSex
+                    ? "Meets Desire threshold ({$desire} >= {$minSex}" . ($arousalBonus > 0 ? ", +{$arousalBonus} arousal" : '') . ').'
+                    : "Meets romantic threshold (Love {$love} >= {$minSex} & Affection {$affection} >= {$minKiss}).")
+                : $no("Needs Desire >= {$minSex} (eff {$desire}) or Love >= {$minSex} & Affection >= {$minKiss}."),
+            self::CATEGORY_SEXUAL_ANAL => ((($desire >= $minSex) || ($love >= $minSex && $affection >= $minKiss)) && $trust >= $minAnal)
+                ? $ok("Meets sexual and anal Trust threshold (Trust {$trust} >= {$minAnal}).")
+                : $no((($desire >= $minSex) || ($love >= $minSex && $affection >= $minKiss))
+                    ? "Needs Trust >= {$minAnal} (current {$trust})."
+                    : "Needs Desire >= {$minSex} (eff {$desire}) and Trust >= {$minAnal} (current {$trust})."),
+            default => $no('Unknown sentiment category.'),
         };
     }
 
     /**
      * Evaluates whether an action of $category may be offered to the given NPC.
      *
-     * @param array{
-     *   use_sentiments: bool,
-     *   allow_when_no_sentiment: bool,
-     *   min_affection_hug: int,
-     *   min_affection_kiss: int,
-     *   min_desire_sex: int,
-     *   min_trust_anal: int,
-     *   max_negative_block: int,
-     *   open_mode?: bool,
-     *   bold_mode?: bool,
-     *   skooma_affects_intimacy?: bool,
-     *   skooma_addiction_bargain?: bool,
-     *   enable_arousal_warmup?: bool,
-     *   enforce_privacy_witnesses?: bool,
-     *   enforce_worker_payment?: bool
-     * } $thresholds
+     * @param array<string, mixed> $thresholds
      * @param array<string, int>|null $vector Pre-fetched sentiment vector, or null if absent.
      * @param array<string, mixed>|null $profile Optional NPC intimacy profile.
-     * @param string|null $actionName Optional wire action name for hard-limit checks.
+     * @param string|null $actionName Optional wire action name for hard-limit / toggle checks.
      * @param int $skoomaStage Active Skooma stage (0=sober, 1=euphoric, 2=wired, 3=withdrawal).
      * @param bool $bargainBlocked True when NPC was recently stiffed and refuses new bargains until paid upfront.
      * @param int $arousal Session warm-up arousal (0..100).
      * @param int $witnessCount Count of living adult bystanders nearby.
      * @param bool $workerUnpaidBlock True when worker NPC has an outstanding unpaid fee.
+     * @param array<string, bool|int> $tuning Optional TuningStore overrides map.
      */
     public static function evaluate(
         string $category,
@@ -228,145 +433,30 @@ final class SentimentGate
         int $arousal = 0,
         int $witnessCount = 0,
         bool $workerUnpaidBlock = false,
+        array $tuning = [],
     ): bool {
-        if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
-            // Even RemoveClothes obeys privacy witnesses when enforced.
-            if ($actionName === 'RemoveClothes' && (bool) ($thresholds['enforce_privacy_witnesses'] ?? false)) {
-                if (self::isPrivacyBlocked($profile, $witnessCount)) {
-                    return false;
-                }
-            }
-            return true;
-        }
-
-        if (self::isProtectedMinorName($actorName)) {
-            return false;
-        }
-
-        // Enforce personal hard limits regardless of world mode, arousal, or sentiments.
-        if ($profile !== null && $actionName !== null && IntimacyProfileStore::hasHardLimit($profile, $actionName)) {
-            return false;
-        }
-
-        // Asexual NPCs keep light/deep affection (Hug, HoldHands, Kiss) but decline sexual acts.
-        if ($profile !== null && strtolower((string) ($profile['orientation'] ?? '')) === 'asexual'
-            && in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true)) {
-            return false;
-        }
-
-        $isSexualCat = in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true);
-
-        // Enforce real witness privacy rules for sexual acts & undressing.
-        if ((bool) ($thresholds['enforce_privacy_witnesses'] ?? false)
-            && ($isSexualCat || $actionName === 'RemoveClothes')
-            && self::isPrivacyBlocked($profile, $witnessCount)) {
-            return false;
-        }
-
-        $isWorker = (bool) ($profile['is_worker'] ?? false);
-        $skoomaBargain = !$bargainBlocked && (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
-
-        // Enforce worker payment gate (Skooma L3 bargain overrides only if explicitly enabled and not stiffed).
-        if ((bool) ($thresholds['enforce_worker_payment'] ?? false) && $isWorker && $workerUnpaidBlock && $isSexualCat && !$skoomaBargain) {
-            return false;
-        }
-
-        if (!$thresholds['use_sentiments']) {
-            return true;
-        }
-
-        $openMode = (bool) ($thresholds['open_mode'] ?? false);
-        $boldMode = (bool) ($thresholds['bold_mode'] ?? false) || (bool) ($profile['is_bold'] ?? false);
-        $skoomaAffects = (bool) ($thresholds['skooma_affects_intimacy'] ?? false);
-        $arousalEnabled = (bool) ($thresholds['enable_arousal_warmup'] ?? false);
-        $arousalBonus = $arousalEnabled ? ArousalTracker::arousalBonusForDesire($arousal) : 0;
-
-        if ($vector === null) {
-            if ($openMode || $isWorker || ($skoomaBargain && $category === self::CATEGORY_SEXUAL) || $thresholds['allow_when_no_sentiment']) {
-                return true;
-            }
-            if ($arousalEnabled && $arousal >= 60 && $category === self::CATEGORY_AFFECTION_LIGHT) {
-                return true;
-            }
-            return false;
-        }
-
-        $love = $vector['Love'] ?? 0;
-        $affection = $vector['Affection'] ?? 0;
-        $desire = min(100, ($vector['Desire'] ?? 0) + $arousalBonus);
-        $trust = $vector['Trust'] ?? 0;
-        $maxNegative = max(
-            $vector['Distrust'] ?? 0,
-            $vector['Resentment'] ?? 0,
-            $vector['Fear'] ?? 0,
-            $vector['Hate'] ?? 0,
-            $vector['Contempt'] ?? 0,
-        );
-
-        // Negative ceiling is ALWAYS honored even in open/bold/worker/bargain/arousal modes.
-        if ($maxNegative >= $thresholds['max_negative_block']) {
-            return false;
-        }
-
-        if ($openMode || $isWorker) {
-            return true;
-        }
-
-        if ($skoomaBargain && $category === self::CATEGORY_SEXUAL) {
-            return true;
-        }
-
-        $minHug = $boldMode ? max(10, intdiv($thresholds['min_affection_hug'], 2)) : $thresholds['min_affection_hug'];
-        $minKiss = $boldMode ? max(10, intdiv($thresholds['min_affection_kiss'], 2)) : $thresholds['min_affection_kiss'];
-        $minSex = $boldMode ? max(10, intdiv($thresholds['min_desire_sex'], 2)) : $thresholds['min_desire_sex'];
-        $minAnal = $boldMode ? max(10, intdiv($thresholds['min_trust_anal'], 2)) : $thresholds['min_trust_anal'];
-
-        if ($skoomaAffects) {
-            if ($skoomaStage === 1) {
-                $minHug = max(10, $minHug - 10);
-                $minKiss = max(10, $minKiss - 10);
-                $minSex = max(10, $minSex - 10);
-            } elseif ($skoomaStage === 2) {
-                $minHug = max(10, $minHug - 20);
-                $minKiss = max(10, $minKiss - 20);
-                $minSex = max(10, $minSex - 20);
-                $minAnal = max(20, $minAnal - 10);
-            }
-        }
-
-        return match ($category) {
-            self::CATEGORY_AFFECTION_LIGHT => max($affection, $love) >= $minHug,
-            self::CATEGORY_AFFECTION_DEEP => max($affection, $love, $desire) >= $minKiss,
-            self::CATEGORY_SEXUAL => ($desire >= $minSex)
-                || ($love >= $minSex && $affection >= $minKiss),
-            self::CATEGORY_SEXUAL_ANAL => (
-                ($desire >= $minSex)
-                || ($love >= $minSex && $affection >= $minKiss)
-            ) && $trust >= $minAnal,
-            default => false,
-        };
+        return self::explain(
+            $category,
+            $actorName,
+            $vector,
+            $thresholds,
+            $profile,
+            $actionName,
+            $skoomaStage,
+            $bargainBlocked,
+            $arousal,
+            $witnessCount,
+            $workerUnpaidBlock,
+            $tuning,
+        )['allowed'];
     }
 
     /**
      * Convenience wrapper that resolves the NPC's sentiment vector and evaluates eligibility.
      *
-     * @param array{
-     *   use_sentiments: bool,
-     *   allow_when_no_sentiment: bool,
-     *   min_affection_hug: int,
-     *   min_affection_kiss: int,
-     *   min_desire_sex: int,
-     *   min_trust_anal: int,
-     *   max_negative_block: int,
-     *   open_mode?: bool,
-     *   bold_mode?: bool,
-     *   skooma_affects_intimacy?: bool,
-     *   skooma_addiction_bargain?: bool,
-     *   enable_arousal_warmup?: bool,
-     *   enforce_privacy_witnesses?: bool,
-     *   enforce_worker_payment?: bool
-     * } $thresholds
+     * @param array<string, mixed> $thresholds
      * @param array<string, mixed>|null $profile
+     * @param array<string, bool|int> $tuning
      */
     public function allows(
         string $category,
@@ -382,10 +472,16 @@ final class SentimentGate
         int $arousal = 0,
         int $witnessCount = 0,
         bool $workerUnpaidBlock = false,
+        array $tuning = [],
     ): bool {
+        if ($actionName !== null && $actionName !== '' && array_key_exists('enable_action_' . $actionName, $tuning) && !(bool) $tuning['enable_action_' . $actionName]) {
+            return false;
+        }
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
-            if ($actionName === 'RemoveClothes' && (bool) ($thresholds['enforce_privacy_witnesses'] ?? false)) {
-                if (self::isPrivacyBlocked($profile, $witnessCount)) {
+            $witnessBlocksUndress = array_key_exists('witness_blocks_undress', $tuning) ? (bool) $tuning['witness_blocks_undress'] : true;
+            $oppMax = max(0, (int) ($tuning['opportunistic_max_witnesses'] ?? 2));
+            if ($actionName === 'RemoveClothes' && $witnessBlocksUndress && (bool) ($thresholds['enforce_privacy_witnesses'] ?? false)) {
+                if (self::isPrivacyBlocked($profile, $witnessCount, $oppMax)) {
                     return false;
                 }
             }
@@ -416,6 +512,7 @@ final class SentimentGate
             $arousal,
             $witnessCount,
             $workerUnpaidBlock,
+            $tuning,
         );
     }
 }

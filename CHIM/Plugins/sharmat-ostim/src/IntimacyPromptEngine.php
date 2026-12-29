@@ -27,6 +27,7 @@ final class IntimacyPromptEngine
 {
     private SpeakStyleStore $styleStore;
     private PromptRegistry $prompts;
+    private TuningStore $tuning;
     /** @var Closure(PluginContext): (?bool) */
     private Closure $playerNakedResolver;
 
@@ -45,9 +46,11 @@ final class IntimacyPromptEngine
         private readonly ?WorkerLedger $workerLedger = null,
         ?callable $playerNakedResolver = null,
         ?PromptRegistry $prompts = null,
+        ?TuningStore $tuning = null,
     ) {
         $this->styleStore = $styleStore ?? new SpeakStyleStore();
         $this->prompts = $prompts ?? new PromptRegistry();
+        $this->tuning = $tuning ?? new TuningStore();
         $this->playerNakedResolver = $playerNakedResolver !== null
             ? Closure::fromCallable($playerNakedResolver)
             : static function (PluginContext $ctx): ?bool {
@@ -74,6 +77,7 @@ final class IntimacyPromptEngine
         }
 
         $now = $nowUnix > 0 ? $nowUnix : time();
+        $tuning = $this->tuning->getAll($context);
         $scene = $this->sceneTracker->findSceneForActor($context, $payload->npcCharacterId, $npcName);
         $profilesEnabled = (bool) $context->setting('intimacy_profiles_enabled');
         $profile = $profilesEnabled ? $this->profileStore->get($context, $payload->npcCharacterId) : null;
@@ -82,11 +86,11 @@ final class IntimacyPromptEngine
 
         // ---- CASE A: NPC IS IN AN ACTIVE OSTIM SCENE ----
         if ($scene !== null) {
-            return $this->buildInSceneLines($context, $payload, $scene, $profile, $vector, $mem, $npcName, $now);
+            return $this->buildInSceneLines($context, $payload, $scene, $profile, $vector, $mem, $npcName, $now, $tuning);
         }
 
         // ---- CASE B: OUT OF SCENE (afterglow, recent refusal, arousal, courtship, privacy, worker, nudity) ----
-        return $this->buildOutOfSceneLines($context, $payload, $profile, $vector, $mem, $npcName, $now);
+        return $this->buildOutOfSceneLines($context, $payload, $profile, $vector, $mem, $npcName, $now, $tuning);
     }
 
     /**
@@ -94,6 +98,7 @@ final class IntimacyPromptEngine
      * @param array<string, mixed>|null $profile
      * @param array<string, int>|null $vector
      * @param array<string, mixed>|null $mem
+     * @param array<string, bool|int> $tuning
      * @return list<string>
      */
     private function buildInSceneLines(
@@ -105,6 +110,7 @@ final class IntimacyPromptEngine
         ?array $mem,
         string $npcName,
         int $now = 0,
+        array $tuning = [],
     ): array {
         $sceneName = trim((string) ($scene['scene_name'] ?? ''));
         $sceneId = trim((string) ($scene['scene_id'] ?? ''));
@@ -120,89 +126,102 @@ final class IntimacyPromptEngine
         $desc = $this->sceneCatalog->describeForPrompt($context, $sceneId, $orderedNames, $label, $tags);
         $sceneHaystack = strtolower($sceneId . ' ' . $label . ' ' . $tags . ' ' . ($desc['summary'] ?? ''));
 
-        if ($desc['matched'] && $desc['summary'] !== '') {
-            $sceneLabel = $desc['name'] !== '' ? $desc['name'] : $label;
-            $furnNote = $desc['furniture'] !== '' ? ", on {$desc['furniture']}" : '';
-            $lines = [
-                "Current OStim scene ({$sceneLabel}{$furnNote}): {$desc['summary']}",
-            ];
-        } else {
-            $lines = [
-                "You are currently in an active OStim scene ({$label}) with: {$partners}" . ($tags !== '' ? " [tags: {$tags}]." : '.'),
-            ];
+        $lines = [];
+        if ((bool) ($tuning['inject_scene_description'] ?? true)) {
+            if ($desc['matched'] && $desc['summary'] !== '') {
+                $sceneLabel = $desc['name'] !== '' ? $desc['name'] : $label;
+                $furnNote = $desc['furniture'] !== '' ? ", on {$desc['furniture']}" : '';
+                $lines[] = "Current OStim scene ({$sceneLabel}{$furnNote}): {$desc['summary']}";
+            } else {
+                $lines[] = "You are currently in an active OStim scene ({$label}) with: {$partners}" . ($tags !== '' ? " [tags: {$tags}]." : '.');
+            }
         }
 
         // Mouth-busy gating
-        $npcLower = strtolower($npcName);
-        $mouthBusyNames = is_array($scene['mouth_busy_names'] ?? null) ? $scene['mouth_busy_names'] : [];
-        if ($npcLower !== '' && in_array($npcLower, $mouthBusyNames, true)) {
-            $lines[] = $this->prompts->get($context, 'scene_mouth_busy');
+        if ((bool) ($tuning['inject_mouth_busy'] ?? true)) {
+            $npcLower = strtolower($npcName);
+            $mouthBusyNames = is_array($scene['mouth_busy_names'] ?? null) ? $scene['mouth_busy_names'] : [];
+            if ($npcLower !== '' && in_array($npcLower, $mouthBusyNames, true)) {
+                $lines[] = $this->prompts->get($context, 'scene_mouth_busy');
+            }
         }
 
         // Optional OCum Ascended recent finish note
-        $ocum = is_array($scene['last_ocum'] ?? null) ? $scene['last_ocum'] : null;
-        if ($ocum !== null) {
-            $ocumAt = (int) ($ocum['at'] ?? 0);
-            if ($ocumAt <= 0 || ($now - $ocumAt) <= 120) {
-                $who = trim((string) ($ocum['orgasmer_name'] ?? 'Someone'));
-                $area = trim((string) ($ocum['area'] ?? ''));
-                $target = trim((string) ($ocum['target_name'] ?? ''));
-                $lines[] = $this->prompts->render($context, 'scene_ocum_finish', [
-                    'orgasmer' => $who,
-                    'area_clause' => $area !== '' ? " ({$area})" : '',
-                    'target_clause' => $target !== '' ? " with {$target}" : '',
-                ]);
+        if ((bool) ($tuning['inject_ocum_finish'] ?? true)) {
+            $ocumWindow = max(15, (int) ($tuning['ocum_window_seconds'] ?? 120));
+            $ocum = is_array($scene['last_ocum'] ?? null) ? $scene['last_ocum'] : null;
+            if ($ocum !== null) {
+                $ocumAt = (int) ($ocum['at'] ?? 0);
+                if ($ocumAt <= 0 || ($now - $ocumAt) <= $ocumWindow) {
+                    $who = trim((string) ($ocum['orgasmer_name'] ?? 'Someone'));
+                    $area = trim((string) ($ocum['area'] ?? ''));
+                    $target = trim((string) ($ocum['target_name'] ?? ''));
+                    $lines[] = $this->prompts->render($context, 'scene_ocum_finish', [
+                        'orgasmer' => $who,
+                        'area_clause' => $area !== '' ? " ({$area})" : '',
+                        'target_clause' => $target !== '' ? " with {$target}" : '',
+                    ]);
+                }
             }
         }
 
         // Intimacy personality, speak style, profanity, unlocked kinks, kink-match cue
         if ($profile !== null) {
-            $style = (string) ($profile['speak_style'] ?? 'passionate');
-            $styleRec = $this->styleStore->get($context, $style);
-            $styleNotes = trim((string) ($profile['speak_style_notes'] ?? ''));
-            $profanity = (string) ($profile['profanity_level'] ?? 'moderate');
-            $tone = "Intimate voice: {$style}, profanity: {$profanity}" . ($styleNotes !== '' ? " ({$styleNotes})" : '') . '.';
-            $lines[] = $tone;
-            if ($styleRec !== null && trim((string) ($styleRec['scene_prompt'] ?? '')) !== '') {
-                $lines[] = 'Style direction: ' . trim((string) $styleRec['scene_prompt']);
-            }
+            if ((bool) ($tuning['inject_speak_style'] ?? true)) {
+                $style = (string) ($profile['speak_style'] ?? 'passionate');
+                $styleRec = $this->styleStore->get($context, $style);
+                $styleNotes = trim((string) ($profile['speak_style_notes'] ?? ''));
+                $profanity = (string) ($profile['profanity_level'] ?? 'moderate');
+                $tone = "Intimate voice: {$style}, profanity: {$profanity}" . ($styleNotes !== '' ? " ({$styleNotes})" : '') . '.';
+                $lines[] = $tone;
+                if ($styleRec !== null && trim((string) ($styleRec['scene_prompt'] ?? '')) !== '') {
+                    $lines[] = 'Style direction: ' . trim((string) $styleRec['scene_prompt']);
+                }
 
-            $sexPrompt = trim((string) ($profile['sex_prompt'] ?? ''));
-            if ($sexPrompt !== '') {
-                $lines[] = "Intimate demeanor: {$sexPrompt}";
-            }
-
-            [$unlockedNormal, $unlockedSecret] = self::unlockedKinks($profile, $vector);
-            $matchedKinks = [];
-            foreach (array_merge($unlockedNormal, $unlockedSecret) as $kink) {
-                if (self::kinkMatchesScene($kink, $sceneHaystack)) {
-                    $matchedKinks[] = $kink;
+                $sexPrompt = trim((string) ($profile['sex_prompt'] ?? ''));
+                if ($sexPrompt !== '') {
+                    $lines[] = "Intimate demeanor: {$sexPrompt}";
                 }
             }
-            if ($unlockedNormal !== []) {
-                $lines[] = 'Preferences: ' . implode(', ', $unlockedNormal) . '.';
-            }
-            if ($unlockedSecret !== []) {
-                $lines[] = 'Hidden desires unlocked by deep trust: ' . implode(', ', $unlockedSecret) . '.';
-            }
-            if ($matchedKinks !== []) {
-                $lines[] = $this->prompts->render($context, 'scene_kink_match', [
-                    'kinks' => implode(', ', array_unique($matchedKinks)),
-                ]);
+
+            if ((bool) ($tuning['inject_kinks'] ?? true) || (bool) ($tuning['inject_kink_matches'] ?? true)) {
+                [$unlockedNormal, $unlockedSecret] = self::unlockedKinks($profile, $vector);
+                if ((bool) ($tuning['inject_kinks'] ?? true)) {
+                    if ($unlockedNormal !== []) {
+                        $lines[] = 'Preferences: ' . implode(', ', $unlockedNormal) . '.';
+                    }
+                    if ($unlockedSecret !== []) {
+                        $lines[] = 'Hidden desires unlocked by deep trust: ' . implode(', ', $unlockedSecret) . '.';
+                    }
+                }
+                if ((bool) ($tuning['inject_kink_matches'] ?? true)) {
+                    $matchedKinks = [];
+                    foreach (array_merge($unlockedNormal, $unlockedSecret) as $kink) {
+                        if (self::kinkMatchesScene($kink, $sceneHaystack)) {
+                            $matchedKinks[] = $kink;
+                        }
+                    }
+                    if ($matchedKinks !== []) {
+                        $lines[] = $this->prompts->render($context, 'scene_kink_match', [
+                            'kinks' => implode(', ', array_unique($matchedKinks)),
+                        ]);
+                    }
+                }
             }
 
             // Role/lifestyle overlays
-            foreach ($this->roleOverlayLines($context, $profile, $vector, $partners, true) as $rl) {
+            foreach ($this->roleOverlayLines($context, $profile, $vector, $partners, true, true, $tuning) as $rl) {
                 $lines[] = $rl;
             }
         }
 
         // Lived intimate history continuity
-        if ($mem !== null) {
+        if ((bool) ($tuning['inject_continuity'] ?? true) && $mem !== null) {
             $count = (int) ($mem['scene_count'] ?? 0);
+            $repeatMin = max(2, (int) ($tuning['continuity_repeat_min_scenes'] ?? 3));
             if ($count === 1) {
                 $lines[] = $this->prompts->get($context, 'scene_continuity_first');
-            } elseif ($count >= 3) {
+            } elseif ($count >= $repeatMin) {
                 $favs = IntimacyMemory::favoriteActs($mem);
                 $favText = $favs !== [] ? ' (familiar favorites: ' . implode(', ', $favs) . ')' : '';
                 $lines[] = $this->prompts->render($context, 'scene_continuity_repeat', [
@@ -213,7 +232,7 @@ final class IntimacyPromptEngine
         }
 
         // Fertility physical continuity during active scene
-        if ((bool) $context->setting('fertility_enabled')) {
+        if ((bool) ($tuning['inject_in_scene_fertility'] ?? true) && (bool) $context->setting('fertility_enabled')) {
             $fert = $this->fertilityTracker->findActorState($context, $payload->npcCharacterId, $npcName);
             if ($fert !== null) {
                 $stage = (string) ($fert['stage'] ?? '');
@@ -235,6 +254,7 @@ final class IntimacyPromptEngine
      * @param array<string, mixed>|null $profile
      * @param array<string, int>|null $vector
      * @param array<string, mixed>|null $mem
+     * @param array<string, bool|int> $tuning
      * @return list<string>
      */
     private function buildOutOfSceneLines(
@@ -244,14 +264,15 @@ final class IntimacyPromptEngine
         ?array $vector,
         ?array $mem,
         string $npcName,
-        int $now
+        int $now,
+        array $tuning = [],
     ): array {
         $lines = [];
         $afterglowWindow = max(0, min(7200, (int) $context->setting('afterglow_window_seconds')));
         $hasRecentRefusal = false;
 
         // 1. Post-scene Afterglow pillow-talk continuity
-        if ($mem !== null && IntimacyMemory::isInAfterglow($mem, $afterglowWindow, $now)) {
+        if ((bool) ($tuning['inject_afterglow'] ?? true) && $mem !== null && IntimacyMemory::isInAfterglow($mem, $afterglowWindow, $now)) {
             $lastSummary = trim((string) ($mem['last_scene_summary'] ?? ''));
             $lastLabel = trim((string) ($mem['last_scene_name'] ?? 'an intimate scene'));
             $climaxed = ((int) ($mem['last_climax_at'] ?? 0)) >= ((int) ($mem['last_scene_at'] ?? 0) - 60)
@@ -274,7 +295,7 @@ final class IntimacyPromptEngine
         }
 
         // 2. Recent refusal continuity
-        if ($mem !== null && $afterglowWindow > 0) {
+        if ((bool) ($tuning['inject_recent_refusal'] ?? true) && $mem !== null && $afterglowWindow > 0) {
             $refAt = (int) ($mem['last_refusal_at'] ?? 0);
             if ($refAt > 0 && ($now - $refAt) <= $afterglowWindow) {
                 $hasRecentRefusal = true;
@@ -292,8 +313,11 @@ final class IntimacyPromptEngine
             $arousalState = $this->arousalTracker->getState($context, $payload->npcCharacterId, $npcName, $payload->gamets, $decay);
             $arousal = (int) ($arousalState['arousal'] ?? 0);
             $isUndressed = (bool) ($arousalState['is_undressed'] ?? false);
-            if ($arousalEnabled && $arousal >= 30) {
-                $descKey = $arousal >= 80 ? 'arousal_desc_eager' : ($arousal >= 55 ? 'arousal_desc_flushed' : 'arousal_desc_warm');
+            $tierWarm = (int) ($tuning['arousal_tier_warm'] ?? 30);
+            $tierFlushed = (int) ($tuning['arousal_tier_flushed'] ?? 55);
+            $tierEager = (int) ($tuning['arousal_tier_eager'] ?? 80);
+            if ($arousalEnabled && (bool) ($tuning['inject_arousal_state'] ?? true) && $arousal >= $tierWarm) {
+                $descKey = $arousal >= $tierEager ? 'arousal_desc_eager' : ($arousal >= $tierFlushed ? 'arousal_desc_flushed' : 'arousal_desc_warm');
                 $descLevel = $this->prompts->get($context, $descKey);
                 if ($descLevel !== '') {
                     $lines[] = $this->prompts->render($context, 'arousal_state', [
@@ -314,7 +338,8 @@ final class IntimacyPromptEngine
             if ($playerNaked === true) {
                 $maxNeg = self::maxNegative($vector);
                 $maxNegBlock = self::safeInt($context, 'max_negative_block', 60);
-                $attracted = max((int) ($vector['Desire'] ?? 0), (int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0)) >= 35
+                $nakedAttractMin = (int) ($tuning['naked_attracted_min_sentiment'] ?? 35);
+                $attracted = max((int) ($vector['Desire'] ?? 0), (int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0)) >= $nakedAttractMin
                     || !empty($profile['is_bold'])
                     || (bool) $context->setting('open_mode');
                 $isWorker = !empty($profile['is_worker']);
@@ -326,17 +351,21 @@ final class IntimacyPromptEngine
                     $lines[] = $this->prompts->get($context, 'player_naked_attracted');
                     if ($this->arousalTracker !== null && $payload->npcCharacterId !== null && $arousalEnabled) {
                         $decay = (float) self::safeInt($context, 'arousal_decay_per_hour', 15);
-                        $this->arousalTracker->addGain(
-                            $context,
-                            $payload->npcCharacterId,
-                            $npcName,
-                            8,
-                            $payload->gamets,
-                            $now,
-                            $decay,
-                            'naked',
-                            ArousalTracker::NAKED_GAIN_COOLDOWN_SEC,
-                        );
+                        $nakedGain = max(0, (int) ($tuning['arousal_gain_naked'] ?? 8));
+                        $nakedCd = max(0, (int) ($tuning['arousal_naked_cooldown_sec'] ?? ArousalTracker::NAKED_GAIN_COOLDOWN_SEC));
+                        if ($nakedGain > 0) {
+                            $this->arousalTracker->addGain(
+                                $context,
+                                $payload->npcCharacterId,
+                                $npcName,
+                                $nakedGain,
+                                $payload->gamets,
+                                $now,
+                                $decay,
+                                'naked',
+                                $nakedCd,
+                            );
+                        }
                     }
                 } else {
                     $lines[] = $this->prompts->get($context, 'player_naked_neutral');
@@ -349,9 +378,12 @@ final class IntimacyPromptEngine
         $witnessCount = 0;
         $privacyBlocked = false;
         if ($privacyEnabled) {
-            $w = SentimentGate::countWitnesses($payload, $context, $payload->npcCharacterId, $npcName);
+            $wDist = (float) ($tuning['witness_distance_max'] ?? 750);
+            $ignoreCreatures = (bool) ($tuning['witness_ignore_creatures'] ?? true);
+            $oppMax = max(0, (int) ($tuning['opportunistic_max_witnesses'] ?? 2));
+            $w = SentimentGate::countWitnesses($payload, $context, $payload->npcCharacterId, $npcName, $wDist, $ignoreCreatures);
             $witnessCount = $w['count'];
-            $privacyBlocked = SentimentGate::isPrivacyBlocked($profile, $witnessCount);
+            $privacyBlocked = SentimentGate::isPrivacyBlocked($profile, $witnessCount, $oppMax);
             if ($witnessCount > 0) {
                 $namesList = implode(', ', array_slice($w['names'], 0, 4));
                 $pref = strtolower(trim((string) ($profile['privacy_preference'] ?? 'discreet')));
@@ -360,7 +392,7 @@ final class IntimacyPromptEngine
                 } elseif ($pref === 'opportunistic') {
                     $lines[] = $this->prompts->render(
                         $context,
-                        $witnessCount >= 3 ? 'privacy_opportunistic_crowd' : 'privacy_opportunistic_low',
+                        $witnessCount > $oppMax ? 'privacy_opportunistic_crowd' : 'privacy_opportunistic_low',
                         ['names' => $namesList],
                     );
                 } else {
@@ -376,7 +408,7 @@ final class IntimacyPromptEngine
             $threshold = (int) ($profile['normal_kinks_threshold'] ?? 40);
             $hasRole = (bool) ($profile['is_worker'] ?? false) || (bool) ($profile['is_bound'] ?? false);
 
-            if (!empty($profile['is_worker']) && $this->workerLedger !== null && self::safeBool($context, 'enforce_worker_payment', false)) {
+            if ((bool) ($tuning['inject_role_overlays'] ?? true) && !empty($profile['is_worker']) && $this->workerLedger !== null && self::safeBool($context, 'enforce_worker_payment', false)) {
                 $ws = $this->workerLedger->getState(
                     $context,
                     $payload->npcCharacterId,
@@ -386,6 +418,7 @@ final class IntimacyPromptEngine
                     self::safeBool($context, 'worker_affinity_discounts', true),
                     self::safeInt($context, 'worker_paid_window_seconds', 900),
                     $now,
+                    $tuning,
                 );
                 $type = str_replace('_', ' ', (string) ($profile['worker_type'] ?? 'courtesan'));
                 $disc = !empty($ws['discount_applied']) ? " (discounted from {$ws['base_price']}g)" : '';
@@ -419,7 +452,7 @@ final class IntimacyPromptEngine
                 if ($workerLine !== null) {
                     $lines[] = $workerLine;
                 }
-                foreach ($this->roleOverlayLines($context, $profile, $vector, '', false, $workerLine === null) as $rl) {
+                foreach ($this->roleOverlayLines($context, $profile, $vector, '', false, $workerLine === null, $tuning) as $rl) {
                     $lines[] = $rl;
                 }
             }
@@ -430,19 +463,22 @@ final class IntimacyPromptEngine
             $maxNeg = self::maxNegative($vector);
             $maxNegBlock = self::safeInt($context, 'max_negative_block', 60);
             $minKiss = self::safeInt($context, 'min_affection_kiss', 35);
+            $courtArousal = (int) ($tuning['courtship_min_arousal'] ?? 35);
             $desire = (int) ($vector['Desire'] ?? 0);
             $isBold = !empty($profile['is_bold']);
             $openMode = (bool) $context->setting('open_mode');
             $isAsexual = strtolower((string) ($profile['orientation'] ?? '')) === 'asexual';
-            if (!$isAsexual && $maxNeg < $maxNegBlock && ($desire >= $minKiss || $arousal >= 35 || $isBold || $openMode)) {
+            if (!$isAsexual && $maxNeg < $maxNegBlock && ($desire >= $minKiss || $arousal >= $courtArousal || $isBold || $openMode)) {
                 $lines[] = $this->prompts->get($context, 'courtship_initiative');
             }
         }
 
-        if ((bool) $context->setting('open_mode')) {
-            $lines[] = $this->prompts->get($context, 'world_open_mode');
-        } elseif ((bool) $context->setting('bold_mode')) {
-            $lines[] = $this->prompts->get($context, 'world_bold_mode');
+        if ((bool) ($tuning['inject_world_mood'] ?? true)) {
+            if ((bool) $context->setting('open_mode')) {
+                $lines[] = $this->prompts->get($context, 'world_open_mode');
+            } elseif ((bool) $context->setting('bold_mode')) {
+                $lines[] = $this->prompts->get($context, 'world_bold_mode');
+            }
         }
 
         return $lines;
@@ -510,13 +546,15 @@ final class IntimacyPromptEngine
     /**
      * @param array<string, mixed> $profile
      * @param array<string, int>|null $vector
+     * @param array<string, bool|int> $tuning
      * @return list<string>
      */
-    private function roleOverlayLines(PluginContext $context, array $profile, ?array $vector, string $partners, bool $inScene, bool $includeWorkerLine = true): array
+    private function roleOverlayLines(PluginContext $context, array $profile, ?array $vector, string $partners, bool $inScene, bool $includeWorkerLine = true, array $tuning = []): array
     {
         $lines = [];
+        $injectRoles = (bool) ($tuning['inject_role_overlays'] ?? true);
 
-        if ($includeWorkerLine && (bool) ($profile['is_worker'] ?? false)) {
+        if ($injectRoles && $includeWorkerLine && (bool) ($profile['is_worker'] ?? false)) {
             $type = str_replace('_', ' ', (string) ($profile['worker_type'] ?? 'courtesan'));
             $price = (int) ($profile['worker_price_gold'] ?? 150);
             $mot = trim((string) ($profile['worker_motivation'] ?? ''));
@@ -532,15 +570,17 @@ final class IntimacyPromptEngine
             $lines[] = $line;
         }
 
-        if ((bool) ($profile['is_bound'] ?? false)) {
+        if ($injectRoles && (bool) ($profile['is_bound'] ?? false)) {
             $love = max($vector['Love'] ?? 0, $vector['Affection'] ?? 0);
             $neg = max($vector['Resentment'] ?? 0, $vector['Hate'] ?? 0, $vector['Fear'] ?? 0);
+            $eagerMin = (int) ($tuning['bound_eager_min_love'] ?? 60);
+            $reluctantMin = (int) ($tuning['bound_reluctant_min_neg'] ?? 50);
             if ($inScene) {
                 $cue = trim((string) ($profile['bound_scene_cues'] ?? ''));
                 $style = trim((string) ($profile['bound_speak_style'] ?? ''));
-                $mood = $neg >= 50
+                $mood = $neg >= $reluctantMin
                     ? (trim((string) ($profile['bound_climax_reluctant'] ?? '')) ?: 'reluctant and guarded')
-                    : ($love >= 60
+                    : ($love >= $eagerMin
                         ? (trim((string) ($profile['bound_climax_eager'] ?? '')) ?: 'devoted and eager to please')
                         : (trim((string) ($profile['bound_climax_neutral'] ?? '')) ?: 'measured and obedient'));
                 $lines[] = 'Bound dynamic: ' . ($style !== '' ? $style . ' ' : '') . ($cue !== '' ? $cue . ' ' : '') . "Disposition: {$mood}.";
@@ -552,7 +592,7 @@ final class IntimacyPromptEngine
             }
         }
 
-        if ($inScene && (string) ($profile['spousal_status'] ?? '') === 'married') {
+        if ((bool) ($tuning['inject_married_affair'] ?? true) && $inScene && (string) ($profile['spousal_status'] ?? '') === 'married') {
             $spouses = is_array($profile['spouse_names'] ?? null) ? $profile['spouse_names'] : [];
             if ($spouses !== []) {
                 $partnersLow = strtolower($partners);

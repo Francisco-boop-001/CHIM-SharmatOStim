@@ -6,7 +6,21 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.9.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.9.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.9.0/Chim4SharmatOStim-v0.9.0.zip). Static checks, Caprica bytecode verification, and **370 unit tests** pass; live Skyrim verification of `v0.9.0` is still ahead.
+**Release: [v0.10.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.10.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.10.0/Chim4SharmatOStim-v0.10.0.zip). Static checks, Caprica bytecode verification, and **414 unit tests** pass; live Skyrim verification of `v0.10.0` is still ahead.
+
+## What is new in v0.10.0
+
+- **Gates & Rules Studio (new 6th tab: `Gates & Rules`):**
+  - Adds `TuningStore` (`globalStore()` overrides only, **77 typed knobs across 6 categories**: `Action Matrix`, `Prompt Injections`, `Arousal & Nudity`, `Privacy & Witnesses`, `Worker & Bound`, and `Turn Word Caps`) with strict min/max clamping, search, `Modified only` filter, per-item/section/all reset, and full preset JSON export/import (now bundling `tuning_overrides` alongside prompts, styles, and tag banks).
+  - **Action Matrix & Gate Modifiers:** Toggle each of the 18 LLM-offered actions on or off independently, plus tune `bold_mode_discount_pct`, `skooma_l1_threshold_drop`, `skooma_l2_threshold_drop`, and `skooma_l2_anal_drop`.
+  - **Prompt Injection Switches:** Turn every prompt block on or off individually (`scene_description`, `mouth_busy`, `ocum_finish`, `speak_style`, `kinks`, `kink_matches`, `continuity`, `in_scene_fertility`, `afterglow`, `recent_refusal`, `arousal_state`, `role_overlays`, `married_affair`, `world_mood`) plus OCum TTL and repeat-lover scene threshold.
+  - **Live Core Settings Sync:** Read and PATCH CHIM's main `plugin.json` settings directly inside `Gates & Rules` without switching tabs.
+  - **Interactive Gate Simulator:** Six quick presets (`Shy Stranger`, `Warm Friend`, `Devoted Lover`, `Unpaid Worker`, `Skooma Stage 2`, `Crowded Tavern`) backed by `SentimentGate::explain()`, showing exact `ALLOWED`/`BLOCKED` reasons and effective thresholds for all 18 actions plus active injection switches.
+  - **Hard safety invariants remain non-bypassable:** protected minors, personal `hard_limits`, `asexual` orientation on sexual acts, and `max_negative_block`.
+- **No ESP or Papyrus changes from `v0.8.0`.**
+- **Bug fixes caught by tests:**
+  - `RemoveClothes` now respects `witness_blocks_undress=false` properly instead of falling through to the sexual-category witness check.
+  - Clamped `max_words_orgasm`, `max_words_fertility`, and `max_words_failed_action` to CHIM 4's API limit (`60` words).
 
 ## What is new in v0.9.0
 

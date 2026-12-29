@@ -59,6 +59,7 @@ final class SharmatOStimPlugin implements PluginInterface
     private ArousalTracker $arousalTracker;
     private WorkerLedger $workerLedger;
     private PromptRegistry $promptRegistry;
+    private TuningStore $tuningStore;
 
     /** @var array<string, mixed>|null Active NPC Skooma state correlated within the current dialogue HTTP request for tts.text. */
     private ?array $activeTurnSkoomaState = null;
@@ -80,11 +81,13 @@ final class SharmatOStimPlugin implements PluginInterface
         ?ArousalTracker $arousalTracker = null,
         ?WorkerLedger $workerLedger = null,
         ?PromptRegistry $promptRegistry = null,
+        ?TuningStore $tuningStore = null,
     ) {
         $this->styleStore = $styleStore ?? new SpeakStyleStore();
         $this->arousalTracker = $arousalTracker ?? new ArousalTracker();
         $this->workerLedger = $workerLedger ?? new WorkerLedger();
         $this->promptRegistry = $promptRegistry ?? new PromptRegistry();
+        $this->tuningStore = $tuningStore ?? new TuningStore();
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
         $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog();
@@ -106,6 +109,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->workerLedger,
             null,
             $this->promptRegistry,
+            $this->tuningStore,
         );
         $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker();
         $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore();
@@ -125,6 +129,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->arousalTracker,
             $this->workerLedger,
             $this->promptRegistry,
+            $this->tuningStore,
         ) as $action) {
             $registrar->action($action);
         }
@@ -213,6 +218,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->registerSpeakStyleRoutes($registrar, $context);
         $this->registerArousalAndWorkerRoutes($registrar, $context);
         $this->registerPromptRoutes($registrar, $context);
+        $this->registerTuningRoutes($registrar, $context);
     }
 
     /**
@@ -248,7 +254,8 @@ final class SharmatOStimPlugin implements PluginInterface
             }
             $this->workerLedger->grantWaiver($context, $cid, '', $window, $nowUnix);
         } elseif ($chosenAction === 'RefuseSex') {
-            $this->arousalTracker->addGain($context, $cid, '', -25, $event->gamets, $nowUnix);
+            $penalty = abs($this->tuningStore->getInt($context, 'arousal_refusal_penalty', 25));
+            $this->arousalTracker->addGain($context, $cid, '', -$penalty, $event->gamets, $nowUnix);
         } else {
             // Subtle warm-up gain during warm out-of-scene conversation (rate-limited).
             $arousalOn = false;
@@ -260,18 +267,22 @@ final class SharmatOStimPlugin implements PluginInterface
                 // ignore
             }
             if ($arousalOn && !$this->sceneTracker->isActorInScene($context, $cid, null)) {
+                $t = $this->tuningStore->getAll($context);
+                $minWarmth = (int) ($t['arousal_dialogue_min_warmth'] ?? 30);
+                $gainDlg = max(0, (int) ($t['arousal_gain_dialogue'] ?? 4));
+                $cdDlg = max(0, (int) ($t['arousal_dialogue_cooldown_sec'] ?? ArousalTracker::DIALOGUE_GAIN_COOLDOWN_SEC));
                 $vec = $this->sentimentGate->vectorFor((string) ($event->playthroughId ?? ''), $cid, $event->gamets);
-                if ($vec !== null && max($vec['Affection'] ?? 0, $vec['Desire'] ?? 0, $vec['Love'] ?? 0) >= 30) {
+                if ($gainDlg > 0 && $vec !== null && max($vec['Affection'] ?? 0, $vec['Desire'] ?? 0, $vec['Love'] ?? 0) >= $minWarmth) {
                     $this->arousalTracker->addGain(
                         $context,
                         $cid,
                         '',
-                        4,
+                        $gainDlg,
                         $event->gamets,
                         $nowUnix,
                         $decay,
                         'dialogue',
-                        ArousalTracker::DIALOGUE_GAIN_COOLDOWN_SEC,
+                        $cdDlg,
                     );
                 }
             }
@@ -880,10 +891,11 @@ final class SharmatOStimPlugin implements PluginInterface
         }
         if ($payload->status === 'succeeded') {
             $cid = $payload->actorCharacterId;
+            $t = $this->tuningStore->getAll($context);
             $delta = match ($payload->action) {
-                'Hug', 'HoldHands' => 10,
-                'Kiss', 'StartMassage' => 18,
-                'RemoveClothes' => 15,
+                'Hug', 'HoldHands' => max(0, (int) ($t['arousal_gain_hug'] ?? 10)),
+                'Kiss', 'StartMassage' => max(0, (int) ($t['arousal_gain_kiss'] ?? 18)),
+                'RemoveClothes' => max(0, (int) ($t['arousal_gain_undress'] ?? 15)),
                 default => 0,
             };
             if ($delta > 0) {
@@ -912,8 +924,9 @@ final class SharmatOStimPlugin implements PluginInterface
             'action' => $payload->action,
             'reason' => $reasonText,
         ]);
+        $maxWords = max(8, min(ActionCompletedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_failed_action', 30)));
 
-        return $payload->followUp($instruction, maxWords: 30);
+        return $payload->followUp($instruction, maxWords: $maxWords);
     }
 
     /**
@@ -1011,9 +1024,11 @@ final class SharmatOStimPlugin implements PluginInterface
                     : null;
                 $love = max($vec['Love'] ?? 0, $vec['Affection'] ?? 0);
                 $neg = max($vec['Resentment'] ?? 0, $vec['Hate'] ?? 0, $vec['Fear'] ?? 0);
-                $boundCue = $neg >= 50
+                $eagerMin = $this->tuningStore->getInt($context, 'bound_eager_min_love', 60);
+                $reluctantMin = $this->tuningStore->getInt($context, 'bound_reluctant_min_neg', 50);
+                $boundCue = $neg >= $reluctantMin
                     ? trim((string) ($profile['bound_climax_reluctant'] ?? ''))
-                    : ($love >= 60 ? trim((string) ($profile['bound_climax_eager'] ?? '')) : trim((string) ($profile['bound_climax_neutral'] ?? '')));
+                    : ($love >= $eagerMin ? trim((string) ($profile['bound_climax_eager'] ?? '')) : trim((string) ($profile['bound_climax_neutral'] ?? '')));
                 if ($boundCue !== '') {
                     $parts[] = 'Dynamic: ' . $boundCue;
                 }
@@ -1023,13 +1038,14 @@ final class SharmatOStimPlugin implements PluginInterface
         $instruction = implode(' ', array_filter($parts, static fn (string $s): bool => $s !== ''));
 
         $this->sceneTracker->markOrgasmTurn($context, $payload->speakerCharacterId, $nowUnix);
+        $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_orgasm', 30)));
 
         return $payload->speak(
             $instruction,
             [
                 'length' => TurnRequestedPayload::SHORT,
                 'situation' => $situation,
-                'max_words' => 30,
+                'max_words' => $maxWords,
             ],
         );
     }
@@ -1070,11 +1086,12 @@ final class SharmatOStimPlugin implements PluginInterface
         };
 
         $this->fertilityTracker->markTurn($context, $payload->speakerCharacterId, $nowUnix);
+        $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_fertility', 30)));
 
         return $payload->speak($instruction, [
             'length' => TurnRequestedPayload::SHORT,
             'situation' => $situation,
-            'max_words' => 30,
+            'max_words' => $maxWords,
         ]);
     }
 
@@ -1284,9 +1301,10 @@ final class SharmatOStimPlugin implements PluginInterface
             return false;
         }
         try {
+            $maxWords = max(8, min(120, $this->tuningStore->getInt($context, 'max_words_skooma_bark', 28)));
             $context->game()->startTurn($characterId, $instruction, [
                 'length' => GameService::SHORT,
-                'max_words' => 28,
+                'max_words' => $maxWords,
                 'rechat' => false,
             ]);
             $this->skoomaTracker->markBark($context, $characterId, $nowUnix);
@@ -1459,9 +1477,10 @@ final class SharmatOStimPlugin implements PluginInterface
         $registrar->route('GET', 'customizations/export', function () use ($context): ApiResponse {
             return new ApiResponse(200, [
                 'ok' => true,
-                'version' => '0.9.0',
+                'version' => '0.10.0',
                 'exported_at' => gmdate('c'),
                 'prompt_overrides' => $this->promptRegistry->getOverrides($context),
+                'tuning_overrides' => $this->tuningStore->getOverrides($context),
                 'fertility_prompts' => $this->fertilityPrompts->getAll($context),
                 'skooma_prompts' => $this->skoomaPrompts->getAll($context),
                 'skooma_match_terms' => $this->skoomaPrompts->getMatchTerms($context),
@@ -1475,10 +1494,14 @@ final class SharmatOStimPlugin implements PluginInterface
             if ($body === null) {
                 return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid JSON']);
             }
-            $counts = ['prompts' => 0, 'fertility' => 0, 'skooma' => 0, 'styles' => 0, 'tag_banks' => 0];
+            $counts = ['prompts' => 0, 'tuning' => 0, 'fertility' => 0, 'skooma' => 0, 'styles' => 0, 'tag_banks' => 0];
             if (is_array($body['prompt_overrides'] ?? null)) {
                 $res = $this->promptRegistry->saveOverrides($context, $body['prompt_overrides']);
                 $counts['prompts'] = count($res);
+            }
+            if (is_array($body['tuning_overrides'] ?? null)) {
+                $res = $this->tuningStore->saveOverrides($context, $body['tuning_overrides']);
+                $counts['tuning'] = count($res);
             }
             if (is_array($body['fertility_prompts'] ?? null)) {
                 $this->fertilityPrompts->save($context, $body['fertility_prompts']);
@@ -1508,15 +1531,140 @@ final class SharmatOStimPlugin implements PluginInterface
     }
 
     /**
-     * Raises non-player scene participants to at least 60 arousal when a scene starts.
+     * Registers REST routes for typed gate/rule/injection tuning and live simulation.
+     */
+    private function registerTuningRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'tuning', function () use ($context): ApiResponse {
+            return new ApiResponse(200, [
+                'ok' => true,
+                'categories' => TuningStore::categories(),
+                'items' => $this->tuningStore->listForUi($context),
+                'overrides' => $this->tuningStore->getOverrides($context),
+            ]);
+        });
+
+        $registrar->route('POST', 'tuning', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid JSON']);
+            }
+            $updates = is_array($body['updates'] ?? null) ? $body['updates'] : $body;
+            $overrides = $this->tuningStore->saveOverrides($context, $updates);
+            return new ApiResponse(200, [
+                'ok' => true,
+                'overrides' => $overrides,
+                'items' => $this->tuningStore->listForUi($context),
+            ]);
+        });
+
+        $registrar->route('DELETE', 'tuning/{key}', function (PluginRoute $route) use ($context): ApiResponse {
+            $key = trim((string) ($route->parameters['key'] ?? ''));
+            if ($key === '') {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Missing key']);
+            }
+            $this->tuningStore->resetKey($context, $key);
+            return new ApiResponse(200, ['ok' => true, 'key' => $key]);
+        });
+
+        $registrar->route('POST', 'gate/simulate', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json() ?? [];
+            $tuning = $this->tuningStore->getAll($context);
+            $thresholds = \SharmatOStim\Actions\SharmatAction::readThresholds($context);
+            $vector = is_array($body['vector'] ?? null) ? $body['vector'] : [
+                'Love' => 0, 'Affection' => 0, 'Desire' => 0, 'Trust' => 0,
+                'Distrust' => 0, 'Resentment' => 0, 'Fear' => 0, 'Hate' => 0, 'Contempt' => 0,
+            ];
+            $profile = is_array($body['profile'] ?? null) ? $body['profile'] : [];
+            $inScene = !empty($body['in_scene']);
+            $arousal = max(0, min(100, (int) ($body['arousal'] ?? 0)));
+            $witnessCount = max(0, (int) ($body['witnesses'] ?? 0));
+            $skoomaStage = max(0, min(3, (int) ($body['skooma_stage'] ?? 0)));
+            $bargainBlocked = !empty($body['bargain_blocked']);
+            $workerPaid = !empty($body['worker_paid']);
+            $actorName = is_string($body['actor_name'] ?? null) ? $body['actor_name'] : 'Test NPC';
+
+            $results = [];
+            foreach (ActionCatalog::metadataForSimulator() as $meta) {
+                $name = $meta['name'];
+                $cat = $meta['category'];
+                if ($meta['in_scene_only'] && !$inScene) {
+                    $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Only available during an active OStim scene.'];
+                    continue;
+                }
+                if ($meta['out_of_scene_only'] && $inScene) {
+                    $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Hidden while already inside an active OStim scene.'];
+                    continue;
+                }
+                if ($meta['is_direction'] && !(bool) $context->setting('allow_in_scene_direction')) {
+                    $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'In-scene direction setting is disabled.'];
+                    continue;
+                }
+                if ($name === 'GiveFreeService') {
+                    if (empty($profile['is_worker'])) {
+                        $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Only offered to adult worker NPCs.'];
+                        continue;
+                    }
+                    if ($workerPaid) {
+                        $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Session is already paid or waived.'];
+                        continue;
+                    }
+                    $warmth = max((int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0));
+                    $waiveMin = (int) ($tuning['worker_waive_min_warmth'] ?? 65);
+                    $ok = !empty($tuning['enable_action_GiveFreeService']) && ($warmth >= $waiveMin || !empty($thresholds['open_mode']));
+                    $results[] = [
+                        'action' => $name, 'category' => $cat, 'allowed' => $ok,
+                        'reason' => empty($tuning['enable_action_GiveFreeService'])
+                            ? 'Action disabled in Gates & Rules.'
+                            : ($ok ? "Meets waiver warmth ({$warmth} >= {$waiveMin})." : "Needs Love/Affection >= {$waiveMin} (current {$warmth})."),
+                    ];
+                    continue;
+                }
+                if ($name === 'QuitProstitution') {
+                    if (empty($profile['is_worker'])) {
+                        $results[] = ['action' => $name, 'category' => $cat, 'allowed' => false, 'reason' => 'Only offered to adult worker NPCs.'];
+                        continue;
+                    }
+                    $love = (int) ($vector['Love'] ?? 0);
+                    $aff = (int) ($vector['Affection'] ?? 0);
+                    $quitLove = (int) ($tuning['worker_quit_min_love'] ?? 80);
+                    $quitAff = (int) ($tuning['worker_quit_min_affection'] ?? 75);
+                    $ok = !empty($tuning['enable_action_QuitProstitution']) && $love >= $quitLove && $aff >= $quitAff;
+                    $results[] = [
+                        'action' => $name, 'category' => $cat, 'allowed' => $ok,
+                        'reason' => empty($tuning['enable_action_QuitProstitution'])
+                            ? 'Action disabled in Gates & Rules.'
+                            : ($ok ? "Meets quit thresholds (Love {$love} >= {$quitLove}, Affection {$aff} >= {$quitAff})." : "Needs Love >= {$quitLove} and Affection >= {$quitAff}."),
+                    ];
+                    continue;
+                }
+                $exp = SentimentGate::explain(
+                    $cat, $actorName, $vector, $thresholds, $profile, $name,
+                    $skoomaStage, $bargainBlocked, $arousal, $witnessCount, !$workerPaid, $tuning,
+                );
+                $results[] = [
+                    'action' => $name,
+                    'category' => $cat,
+                    'allowed' => $exp['allowed'],
+                    'reason' => $exp['reason'],
+                    'effective' => $exp['effective'],
+                ];
+            }
+            return new ApiResponse(200, ['ok' => true, 'results' => $results]);
+        });
+    }
+
+    /**
+     * Raises non-player scene participants to at least the configured arousal floor when a scene starts.
      *
      * @param array<string, mixed> $event
      */
     private function bumpSceneStartArousal(PluginContext $context, array $event, int $nowUnix = 0): void
     {
         $gamets = (int) ($event['gamets'] ?? 0);
+        $floor = max(0, min(100, $this->tuningStore->getInt($context, 'arousal_scene_start_floor', 60)));
         foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
-            $this->arousalTracker->recordSceneReset($context, $cid, $nm, 60, $gamets, $nowUnix, floorOnly: true);
+            $this->arousalTracker->recordSceneReset($context, $cid, $nm, $floor, $gamets, $nowUnix, floorOnly: true);
         }
     }
 
@@ -1526,6 +1674,10 @@ final class SharmatOStimPlugin implements PluginInterface
     private function bumpSceneChangedArousal(PluginContext $context, array $event, int $nowUnix = 0): void
     {
         $gamets = (int) ($event['gamets'] ?? 0);
+        $gain = max(0, $this->tuningStore->getInt($context, 'arousal_gain_scene_change', 8));
+        if ($gain <= 0) {
+            return;
+        }
         $decay = 15.0;
         try {
             $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
@@ -1533,7 +1685,7 @@ final class SharmatOStimPlugin implements PluginInterface
             // default
         }
         foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
-            $this->arousalTracker->addGain($context, $cid, $nm, 8, $gamets, $nowUnix, $decay);
+            $this->arousalTracker->addGain($context, $cid, $nm, $gain, $gamets, $nowUnix, $decay);
         }
     }
 
@@ -1543,6 +1695,7 @@ final class SharmatOStimPlugin implements PluginInterface
     private function coolOrgasmArousal(PluginContext $context, array $event, int $nowUnix = 0): void
     {
         $gamets = (int) ($event['gamets'] ?? 0);
+        $resetLevel = max(0, min(100, $this->tuningStore->getInt($context, 'arousal_orgasm_reset', 15)));
         $chars = is_array($event['characters_present'] ?? null) ? $event['characters_present'] : [];
         foreach ($chars as $entry) {
             if (!is_array($entry) || !empty($entry['player'])) {
@@ -1555,7 +1708,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $cid = (int) ($entry['character_id'] ?? 0);
             $nm = trim((string) ($entry['name'] ?? ''));
             if (!SentimentGate::isProtectedMinorName($nm) && ($cid > 0 || $nm !== '')) {
-                $this->arousalTracker->recordSceneReset($context, $cid, $nm, 15, $gamets, $nowUnix, floorOnly: false);
+                $this->arousalTracker->recordSceneReset($context, $cid, $nm, $resetLevel, $gamets, $nowUnix, floorOnly: false);
             }
         }
     }
@@ -1616,9 +1769,10 @@ final class SharmatOStimPlugin implements PluginInterface
             }
             $parts[] = "Profanity level: {$profanity}.";
             try {
+                $maxWords = max(8, min(120, $this->tuningStore->getInt($context, 'max_words_scene_change', 24)));
                 $context->game()->startTurn($cid, implode(' ', $parts), [
                     'length' => GameService::SHORT,
-                    'max_words' => 24,
+                    'max_words' => $maxWords,
                     'rechat' => false,
                 ]);
                 $this->sceneTracker->markSceneTurn($context, $cid, $nowUnix);
@@ -1673,9 +1827,10 @@ final class SharmatOStimPlugin implements PluginInterface
                 $parts[] = trim((string) $profile['afterglow_style']);
             }
             try {
+                $maxWords = max(8, min(120, $this->tuningStore->getInt($context, 'max_words_pillow_talk', 28)));
                 $context->game()->startTurn($cid, implode(' ', $parts), [
                     'length' => GameService::SHORT,
-                    'max_words' => 28,
+                    'max_words' => $maxWords,
                     'rechat' => false,
                 ]);
                 return; // One pillow-talk opener per ending thread.
@@ -1836,7 +1991,7 @@ final class SharmatOStimPlugin implements PluginInterface
                     } catch (Throwable) {
                         // defaults
                     }
-                    $this->workerLedger->recordGoldReceived($context, $rCid, $rName, $goldTotal, $profile, $vec, $discounts, $window, $gamets, $nowUnix);
+                    $this->workerLedger->recordGoldReceived($context, $rCid, $rName, $goldTotal, $profile, $vec, $discounts, $window, $gamets, $nowUnix, $this->tuningStore->getAll($context));
                 }
             }
 

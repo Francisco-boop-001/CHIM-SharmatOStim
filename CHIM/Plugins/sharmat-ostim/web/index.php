@@ -168,6 +168,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     <button type="button" class="so-tab" data-tab="fertility">Fertility &amp; Pregnancy</button>
     <button type="button" class="so-tab" data-tab="skooma">Skooma &amp; Substances</button>
     <button type="button" class="so-tab" data-tab="prompts">Prompts &amp; Tuning</button>
+    <button type="button" class="so-tab" data-tab="gates">Gates &amp; Rules</button>
   </div>
 
   <!-- ==================== TAB 1: OSTIM SCENES ==================== -->
@@ -581,6 +582,77 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       </div>
     </div>
   </div>
+
+  <!-- ==================== TAB 6: GATES & RULES STUDIO ==================== -->
+  <div id="so-panel-gates" class="so-panel">
+    <style>
+      .gt-note {
+        background: #172033; border: 1px solid #2e456e; border-radius: 9px; padding: 9px 13px;
+        font-size: 0.82rem; color: #c7d6f5; margin-bottom: 12px; line-height: 1.45;
+      }
+      .gt-note strong { color: #9fc0ff; }
+      .gt-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 14px;
+        background: #141824; border: 1px solid #2b3248; border-radius: 9px; padding: 10px 14px; margin-bottom: 8px;
+      }
+      .gt-row.is-custom { border-color: #3a6b52; }
+      .gt-meta { flex: 1; min-width: 0; }
+      .gt-ctrl { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+      .gt-num { width: 92px; text-align: right; }
+      .gt-unit { font-size: 0.76rem; color: #95a0be; min-width: 52px; }
+      .gt-switch { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82rem; color: #d5dcef; cursor: pointer; }
+      .gt-switch input[type="checkbox"] { width: 17px; height: 17px; accent-color: #4a63d8; cursor: pointer; }
+      .gt-group-title { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #9db0dc; margin: 14px 0 8px; font-weight: 700; }
+      .gt-sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+      .gt-sim-res { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-top: 10px; }
+      .gt-sim-card { background: #10141f; border: 1px solid #2a334a; border-radius: 8px; padding: 9px 11px; }
+      .gt-sim-card.allow { border-color: #2f6b4b; }
+      .gt-sim-card.block { border-color: #6b2f3b; }
+      .gt-sim-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
+      .gt-sim-reason { font-size: 0.77rem; color: #aeb8d2; line-height: 1.35; }
+      .gt-eff-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+      .gt-pill { background: #1b2338; border: 1px solid #313f63; border-radius: 999px; padding: 3px 9px; font-size: 0.75rem; color: #c7d4f4; }
+      .gt-pill.on { border-color: #367050; color: #95eab9; }
+      .gt-pill.off { border-color: #703642; color: #ffa8b6; }
+    </style>
+
+    <div class="gt-note">
+      <strong>Safety invariants are always enforced:</strong> protected minor exclusions, personal NPC <code>hard_limits</code>, <code>asexual</code> orientation on sexual acts, and the negative sentiment ceiling (<code>max_negative_block</code>) cannot be bypassed by any rule below.
+    </div>
+
+    <div class="so-card">
+      <div class="so-row" style="justify-content:space-between;">
+        <div class="so-row" style="flex:1;">
+          <input id="gt-search" class="so-input" type="search" placeholder="Search actions, injections, rules, or keys..." style="max-width:320px;">
+          <label class="so-check"><input type="checkbox" id="gt-mod-only"> Modified only</label>
+        </div>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-primary so-btn-sm" id="gt-save-cat-btn">Save Section</button>
+          <button type="button" class="so-btn so-btn-sm" id="gt-reset-cat-btn">Reset Section</button>
+          <a class="so-btn so-btn-sm" href="<?= $apiUrl ?>?action=export_customizations" download="sharmat-ostim-customizations.json">Export Preset JSON</a>
+          <label class="so-btn so-btn-sm">
+            Import Preset JSON
+            <input type="file" id="gt-import-file" class="so-file-hidden" accept=".json,application/json">
+          </label>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="gt-reset-all-btn">Reset All Rules</button>
+        </div>
+      </div>
+      <div class="so-status" id="gt-status"></div>
+    </div>
+
+    <div class="pr-studio">
+      <nav class="pr-nav" id="gt-cat-nav">
+        <div style="color:#959eb8;font-size:0.82rem;padding:8px;">Loading rules...</div>
+      </nav>
+      <div>
+        <div class="so-card" style="padding:10px 14px;margin-bottom:10px;">
+          <strong id="gt-cat-title" style="color:#f4f6fc;">Gates &amp; Rules</strong>
+          <div id="gt-cat-desc" style="font-size:0.82rem;color:#9aa4be;margin-top:2px;">Control core CHIM settings, action toggles, prompt injections, arousal curves, privacy rules, worker discounts, turn caps, and simulate gates live.</div>
+        </div>
+        <div id="gt-content"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -589,7 +661,12 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   if (!root) return;
   const API = root.dataset.api;
   const SETTINGS_API = root.dataset.settingsApi || '';
-  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, genModelLoaded: false, npcItems: [], promptCats: [], promptItems: [], activePromptCat: 'in_scene' };
+  const state = {
+    page: 1, pages: 1, perPage: 40, items: [],
+    fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, genModelLoaded: false,
+    npcItems: [], promptCats: [], promptItems: [], activePromptCat: 'in_scene',
+    tuningCats: [], tuningItems: [], coreSections: [], coreConnectors: {}, activeGateCat: 'core_settings',
+  };
   const $ = (id) => document.getElementById(id);
 
   function esc(v) {
@@ -619,6 +696,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         loadSkooma();
       } else if (target === 'prompts' && !state.promptsLoaded) {
         loadPromptsStudio();
+      } else if (target === 'gates' && !state.gatesLoaded) {
+        loadGatesStudio();
       }
     });
   });
@@ -1700,12 +1779,419 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       if (data.ok) {
         await loadPromptsStudio();
         const imp = data.imported || {};
-        setStatus('pr-status', `Imported preset: ${imp.prompts || 0} prompts, ${imp.fertility || 0} fertility, ${imp.skooma || 0} skooma, ${imp.styles || 0} styles.`, 'ok');
+        setStatus('pr-status', `Imported preset: ${imp.prompts || 0} prompts, ${imp.tuning || 0} rules, ${imp.fertility || 0} fertility, ${imp.skooma || 0} skooma, ${imp.styles || 0} styles.`, 'ok');
       } else {
         setStatus('pr-status', data.error || 'Import failed.', 'err');
       }
     } catch (err) {
       setStatus('pr-status', 'Could not parse preset JSON: ' + (err.message || err), 'err');
+    }
+  });
+
+  // ---- Gates & Rules Studio (v0.10.0) ----
+  async function loadCoreSettingsLive() {
+    if (!SETTINGS_API) { state.coreSections = []; return; }
+    try {
+      const res = await fetch(SETTINGS_API, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      if (!res.ok) return;
+      const data = await res.json();
+      state.coreSections = Array.isArray(data.sections) ? data.sections : [];
+      state.coreConnectors = data.connectors || {};
+    } catch (_) {
+      state.coreSections = [];
+    }
+  }
+
+  async function loadGatesStudio() {
+    setStatus('gt-status', 'Loading gates, rules, and core settings...');
+    const [tunRes] = await Promise.all([
+      fetch(`${API}?action=tuning_catalog`, { credentials: 'same-origin' }),
+      loadCoreSettingsLive(),
+    ]);
+    const tunData = await tunRes.json();
+    if (!tunData.ok) {
+      setStatus('gt-status', tunData.error || 'Could not load tuning rules.', 'err');
+      return;
+    }
+    state.gatesLoaded = true;
+    state.tuningCats = Array.isArray(tunData.categories) ? tunData.categories : [];
+    state.tuningItems = Array.isArray(tunData.items) ? tunData.items : [];
+    renderGateNav();
+    renderGateContent();
+    const modTotal = state.tuningItems.filter((it) => it.customized).length;
+    setStatus('gt-status', `${state.tuningItems.length} tuning rules loaded (${modTotal} customized) + live core settings synced.`, 'ok');
+  }
+
+  function renderGateNav() {
+    const nav = $('gt-cat-nav');
+    const coreCount = state.coreSections.reduce((sum, s) => sum + ((s.settings || []).length), 0);
+    const items = [];
+    items.push(
+      `<button type="button" class="pr-cat-btn ${state.activeGateCat === 'core_settings' ? 'active' : ''}" data-gt-cat="core_settings">`
+      + `<span>Core Settings (Live)</span>`
+      + `<span class="pr-cat-count">${coreCount || '—'}</span></button>`
+    );
+    for (const c of state.tuningCats) {
+      const catItems = state.tuningItems.filter((it) => it.category === c.id);
+      const modCount = catItems.filter((it) => it.customized).length;
+      const badge = modCount > 0 ? `${modCount}/${catItems.length}` : `${catItems.length}`;
+      items.push(
+        `<button type="button" class="pr-cat-btn ${state.activeGateCat === c.id ? 'active' : ''}" data-gt-cat="${esc(c.id)}">`
+        + `<span>${esc(c.label)}</span>`
+        + `<span class="pr-cat-count ${modCount > 0 ? 'mod' : ''}">${esc(badge)}</span></button>`
+      );
+    }
+    items.push(
+      `<div style="border-top:1px solid #262e45;margin-top:6px;padding-top:6px;">`
+      + `<button type="button" class="pr-cat-btn ${state.activeGateCat === 'simulator' ? 'active' : ''}" data-gt-cat="simulator">`
+      + `<span>Gate Simulator</span><span class="pr-cat-count mod">Test</span></button>`
+      + `</div>`
+    );
+    nav.innerHTML = items.join('');
+    nav.querySelectorAll('[data-gt-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activeGateCat = btn.dataset.gtCat;
+        renderGateNav();
+        renderGateContent();
+      });
+    });
+  }
+
+  function renderCoreSettingsPane(container, q) {
+    $('gt-cat-title').textContent = 'Core Settings (Live Sync)';
+    $('gt-cat-desc').textContent = 'Directly reads and updates CHIM\'s main plugin settings for sharmat-ostim without leaving this page.';
+    if (!state.coreSections.length) {
+      container.innerHTML = '<div class="so-card" style="color:#959eb8;">Live settings endpoint unavailable in this view. Use CHIM\'s plugin Settings panel to edit core switches.</div>';
+      return;
+    }
+    const llmRows = Array.isArray(state.coreConnectors.llm) ? state.coreConnectors.llm : [];
+    const html = [];
+    for (const sec of state.coreSections) {
+      const settings = (sec.settings || []).filter((s) => {
+        if (!q) return true;
+        return (s.key || '').toLowerCase().includes(q)
+          || (s.label || '').toLowerCase().includes(q)
+          || (s.description || '').toLowerCase().includes(q);
+      });
+      if (!settings.length) continue;
+      html.push(`<div class="gt-group-title">${esc(sec.label || sec.id || 'Settings')}</div>`);
+      for (const s of settings) {
+        let ctrl = '';
+        if (s.type === 'boolean') {
+          ctrl = `<label class="gt-switch"><input type="checkbox" data-core-key="${esc(s.key)}" data-core-type="boolean" ${s.value ? 'checked' : ''}><span>${s.value ? 'Enabled' : 'Off'}</span></label>`;
+        } else if (s.type === 'integer' || s.type === 'number') {
+          const step = s.type === 'number' ? (s.step ?? '0.05') : '1';
+          ctrl = `<input type="number" class="so-input gt-num" data-core-key="${esc(s.key)}" data-core-type="${esc(s.type)}" value="${esc(s.value ?? s.default ?? 0)}" min="${esc(s.min ?? '')}" max="${esc(s.max ?? '')}" step="${esc(step)}">`;
+        } else if (s.type === 'llm_connector') {
+          const curVal = Number(s.value || 0);
+          ctrl = `<select class="so-select" style="width:auto;min-width:190px;" data-core-key="${esc(s.key)}" data-core-type="llm_connector">`
+            + `<option value="0" ${curVal === 0 ? 'selected' : ''}>Global Default</option>`
+            + llmRows.map((r) => `<option value="${Number(r.id)}" ${Number(r.id) === curVal ? 'selected' : ''}>${esc(r.label || ('#' + r.id))}</option>`).join('')
+            + `</select>`;
+        } else {
+          ctrl = `<input type="text" class="so-input" style="min-width:210px;" data-core-key="${esc(s.key)}" data-core-type="string" value="${esc(s.value ?? '')}">`;
+        }
+        html.push(
+          `<div class="gt-row"><div class="gt-meta">`
+          + `<div><span class="pr-card-title">${esc(s.label || s.key)}</span> <span class="pr-key">${esc(s.key)}</span></div>`
+          + (s.description ? `<p class="pr-desc" style="margin:2px 0 0;">${esc(s.description)}</p>` : '')
+          + `</div><div class="gt-ctrl">${ctrl}</div></div>`
+        );
+      }
+    }
+    container.innerHTML = html.join('') || '<div class="so-card" style="color:#959eb8;">No core settings match your search.</div>';
+    container.querySelectorAll('input[type="checkbox"][data-core-key]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const sp = cb.parentElement.querySelector('span');
+        if (sp) sp.textContent = cb.checked ? 'Enabled' : 'Off';
+      });
+    });
+  }
+
+  function renderSimulatorPane(container) {
+    $('gt-cat-title').textContent = 'Interactive Gate Simulator';
+    $('gt-cat-desc').textContent = 'Test how your active core settings and tuning rules evaluate all 18 actions for any NPC scenario — without changing game state.';
+    container.innerHTML = `
+      <div class="so-card">
+        <div class="so-row" style="margin-bottom:10px;">
+          <span style="font-size:0.8rem;color:#9aa4be;">Presets:</span>
+          <button type="button" class="so-btn so-btn-sm" data-sim-preset="stranger">Shy Stranger</button>
+          <button type="button" class="so-btn so-btn-sm" data-sim-preset="friend">Warm Friend</button>
+          <button type="button" class="so-btn so-btn-sm" data-sim-preset="lover">Devoted Lover</button>
+          <button type="button" class="so-btn so-btn-sm" data-sim-preset="worker">Unpaid Worker</button>
+          <button type="button" class="so-btn so-btn-sm" data-sim-preset="skooma">Skooma Stage 2</button>
+          <button type="button" class="so-btn so-btn-sm" data-sim-preset="crowd">Crowded Tavern</button>
+        </div>
+        <div class="gt-sim-grid">
+          <div class="so-field"><label>Actor Name</label><input id="sim-name" class="so-input" value="Lydia"></div>
+          <div class="so-field"><label>Love (0–100)</label><input id="sim-love" class="so-input" type="number" min="0" max="100" value="30"></div>
+          <div class="so-field"><label>Affection (0–100)</label><input id="sim-aff" class="so-input" type="number" min="0" max="100" value="40"></div>
+          <div class="so-field"><label>Desire (0–100)</label><input id="sim-des" class="so-input" type="number" min="0" max="100" value="35"></div>
+          <div class="so-field"><label>Trust (0–100)</label><input id="sim-tru" class="so-input" type="number" min="0" max="100" value="50"></div>
+          <div class="so-field"><label>Max Negative (0–100)</label><input id="sim-neg" class="so-input" type="number" min="0" max="100" value="5"></div>
+          <div class="so-field"><label>Session Arousal</label><input id="sim-aro" class="so-input" type="number" min="0" max="100" value="20"></div>
+          <div class="so-field"><label>Witnesses Nearby</label><input id="sim-wit" class="so-input" type="number" min="0" max="20" value="0"></div>
+          <div class="so-field"><label>Skooma Stage</label><select id="sim-sko" class="so-select"><option value="0">0 — Sober</option><option value="1">1 — Rush</option><option value="2">2 — Wired Peak</option><option value="3">3 — Withdrawal</option></select></div>
+          <div class="so-field"><label>Orientation</label><select id="sim-ori" class="so-select"><option value="bisexual">Bisexual</option><option value="straight">Straight</option><option value="gay">Gay</option><option value="asexual">Asexual</option></select></div>
+          <div class="so-field"><label>Privacy Pref</label><select id="sim-priv" class="so-select"><option value="discreet">Discreet</option><option value="opportunistic">Opportunistic</option><option value="exhibitionist">Exhibitionist</option></select></div>
+          <div class="so-field"><label>Hard Limits (CSV)</label><input id="sim-lim" class="so-input" placeholder="e.g. no_anal, no_oral"></div>
+        </div>
+        <div class="so-row" style="gap:14px;margin-bottom:10px;">
+          <label class="so-check"><input type="checkbox" id="sim-scene"> In active OStim scene</label>
+          <label class="so-check"><input type="checkbox" id="sim-bold"> NPC is Bold</label>
+          <label class="so-check"><input type="checkbox" id="sim-worker"> Adult Worker</label>
+          <label class="so-check"><input type="checkbox" id="sim-paid"> Worker Paid / Waived</label>
+          <label class="so-check"><input type="checkbox" id="sim-stiff"> Bargain Stiffed</label>
+          <button type="button" class="so-btn so-btn-primary so-btn-sm" id="sim-run-btn">Simulate Gates</button>
+        </div>
+        <div id="sim-out"><div style="color:#959eb8;font-size:0.84rem;">Click <strong>Simulate Gates</strong> or pick a preset to inspect all 18 actions.</div></div>
+      </div>
+    `;
+
+    const presets = {
+      stranger: { name: 'Uthgerd', love: 0, aff: 5, des: 5, tru: 10, neg: 10, aro: 0, wit: 0, sko: 0, ori: 'straight', priv: 'discreet', lim: '', scene: false, bold: false, worker: false, paid: false, stiff: false },
+      friend: { name: 'Ysolda', love: 25, aff: 45, des: 30, tru: 50, neg: 0, aro: 35, wit: 0, sko: 0, ori: 'bisexual', priv: 'discreet', lim: 'no_anal', scene: false, bold: false, worker: false, paid: false, stiff: false },
+      lover: { name: 'Lydia', love: 90, aff: 85, des: 80, tru: 90, neg: 0, aro: 70, wit: 0, sko: 0, ori: 'bisexual', priv: 'discreet', lim: '', scene: false, bold: false, worker: false, paid: false, stiff: false },
+      worker: { name: 'Camilla', love: 20, aff: 50, des: 25, tru: 35, neg: 0, aro: 15, wit: 0, sko: 0, ori: 'bisexual', priv: 'discreet', lim: '', scene: false, bold: false, worker: true, paid: false, stiff: false },
+      skooma: { name: 'Vex', love: 5, aff: 15, des: 20, tru: 20, neg: 5, aro: 30, wit: 0, sko: 2, ori: 'bisexual', priv: 'opportunistic', lim: '', scene: false, bold: true, worker: false, paid: false, stiff: false },
+      crowd: { name: 'Carlotta', love: 80, aff: 80, des: 80, tru: 80, neg: 0, aro: 60, wit: 3, sko: 0, ori: 'bisexual', priv: 'opportunistic', lim: '', scene: false, bold: false, worker: false, paid: false, stiff: false },
+    };
+
+    const runSim = async () => {
+      const lims = $('sim-lim').value.split(',').map((s) => s.trim()).filter(Boolean);
+      const body = {
+        actor_name: $('sim-name').value.trim() || 'Test NPC',
+        in_scene: $('sim-scene').checked,
+        arousal: Number($('sim-aro').value || 0),
+        witnesses: Number($('sim-wit').value || 0),
+        skooma_stage: Number($('sim-sko').value || 0),
+        bargain_blocked: $('sim-stiff').checked,
+        worker_paid: $('sim-paid').checked,
+        vector: {
+          Love: Number($('sim-love').value || 0),
+          Affection: Number($('sim-aff').value || 0),
+          Desire: Number($('sim-des').value || 0),
+          Trust: Number($('sim-tru').value || 0),
+          Distrust: Number($('sim-neg').value || 0),
+          Resentment: 0, Fear: 0, Hate: 0, Contempt: 0,
+        },
+        profile: {
+          orientation: $('sim-ori').value,
+          privacy_preference: $('sim-priv').value,
+          is_bold: $('sim-bold').checked,
+          is_worker: $('sim-worker').checked,
+          hard_limits: lims,
+        },
+      };
+      const res = await fetch(`${API}?action=gate_simulate`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!data.ok) { $('sim-out').innerHTML = `<div style="color:#ff9ba9;">${esc(data.error || 'Simulation failed.')}</div>`; return; }
+      const eff = data.effective || {};
+      const effBar = `<div class="gt-eff-bar">`
+        + `<span class="gt-pill">Min Hug: ${eff.min_hug ?? '—'}</span>`
+        + `<span class="gt-pill">Min Kiss: ${eff.min_kiss ?? '—'}</span>`
+        + `<span class="gt-pill">Min Sex: ${eff.min_sex ?? '—'}</span>`
+        + `<span class="gt-pill">Min Anal Trust: ${eff.min_anal ?? '—'}</span>`
+        + `<span class="gt-pill">Eff Desire: ${eff.effective_desire ?? '—'} (+${eff.arousal_bonus ?? 0} arousal)</span>`
+        + `<span class="gt-pill">Max Negative: ${eff.max_negative ?? 0}</span>`
+        + `</div>`;
+      const cards = (data.results || []).map((r) =>
+        `<div class="gt-sim-card ${r.allowed ? 'allow' : 'block'}">`
+        + `<div class="gt-sim-head"><strong style="font-size:0.86rem;color:#f1f4fc;">${esc(r.action)}</strong>`
+        + `<span class="so-badge ${r.allowed ? 'custom' : ''}" style="${r.allowed ? '' : 'background:#4a2029;color:#ffc4ce;'}">${r.allowed ? 'ALLOWED' : 'BLOCKED'}</span></div>`
+        + `<div class="gt-sim-reason">${esc(r.reason)}</div></div>`
+      ).join('');
+      const injPills = (data.injections || []).map((inj) =>
+        `<span class="gt-pill ${inj.enabled ? 'on' : 'off'}">${inj.enabled ? 'ON' : 'OFF'}: ${esc(inj.label)}</span>`
+      ).join('');
+      $('sim-out').innerHTML = effBar
+        + `<div class="gt-sim-res">${cards}</div>`
+        + (injPills ? `<div class="gt-group-title" style="margin-top:14px;">Prompt Injection Switches</div><div class="gt-eff-bar">${injPills}</div>` : '');
+    };
+
+    $('sim-run-btn').addEventListener('click', runSim);
+    container.querySelectorAll('[data-sim-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = presets[btn.dataset.simPreset];
+        if (!p) return;
+        $('sim-name').value = p.name; $('sim-love').value = p.love; $('sim-aff').value = p.aff;
+        $('sim-des').value = p.des; $('sim-tru').value = p.tru; $('sim-neg').value = p.neg;
+        $('sim-aro').value = p.aro; $('sim-wit').value = p.wit; $('sim-sko').value = String(p.sko);
+        $('sim-ori').value = p.ori; $('sim-priv').value = p.priv; $('sim-lim').value = p.lim;
+        $('sim-scene').checked = p.scene; $('sim-bold').checked = p.bold;
+        $('sim-worker').checked = p.worker; $('sim-paid').checked = p.paid; $('sim-stiff').checked = p.stiff;
+        runSim();
+      });
+    });
+    runSim();
+  }
+
+  function renderGateContent() {
+    const container = $('gt-content');
+    const q = ($('gt-search').value || '').trim().toLowerCase();
+    const modOnly = $('gt-mod-only').checked;
+
+    $('gt-save-cat-btn').style.display = state.activeGateCat === 'simulator' ? 'none' : '';
+    $('gt-reset-cat-btn').style.display = (state.activeGateCat === 'simulator' || state.activeGateCat === 'core_settings') ? 'none' : '';
+
+    if (state.activeGateCat === 'simulator' && !q) {
+      renderSimulatorPane(container);
+      return;
+    }
+    if (state.activeGateCat === 'core_settings' && !q) {
+      renderCoreSettingsPane(container, '');
+      return;
+    }
+
+    const cat = state.tuningCats.find((c) => c.id === state.activeGateCat);
+    $('gt-cat-title').textContent = q ? `Search results for "${q}"` : (cat ? cat.label : 'Rules');
+    $('gt-cat-desc').textContent = q ? 'Filtering across all tuning rules.' : (cat ? cat.description : '');
+
+    const filtered = state.tuningItems.filter((it) => {
+      if (modOnly && !it.customized) return false;
+      if (q) {
+        return it.key.toLowerCase().includes(q)
+          || it.label.toLowerCase().includes(q)
+          || (it.description || '').toLowerCase().includes(q);
+      }
+      return it.category === state.activeGateCat;
+    });
+
+    if (!filtered.length) {
+      container.innerHTML = '<div class="so-card" style="color:#959eb8;">No matching tuning rules.</div>';
+      return;
+    }
+
+    container.innerHTML = filtered.map((it) => {
+      const badge = it.customized ? '<span class="so-badge custom">Modified</span>' : '<span class="so-badge">Default</span>';
+      const ctrl = it.type === 'bool'
+        ? `<label class="gt-switch"><input type="checkbox" data-gt-key="${esc(it.key)}" data-gt-type="bool" ${it.value ? 'checked' : ''}><span>${it.value ? 'Enabled' : 'Disabled'}</span></label>`
+        : `<input type="number" class="so-input gt-num" data-gt-key="${esc(it.key)}" data-gt-type="int" value="${esc(it.value)}" min="${esc(it.min)}" max="${esc(it.max)}" step="1">`
+          + `<span class="gt-unit">${esc(it.unit || '')}</span>`;
+      const defTxt = it.type === 'bool' ? (it.default ? 'on' : 'off') : `${it.default}${it.unit ? ' ' + it.unit : ''} (${it.min}–${it.max})`;
+      return `<div class="gt-row ${it.customized ? 'is-custom' : ''}">`
+        + `<div class="gt-meta">`
+        + `<div><span class="pr-card-title">${esc(it.label)}</span> <span class="pr-key">${esc(it.key)}</span> ${badge}</div>`
+        + `<p class="pr-desc" style="margin:2px 0 0;">${esc(it.description)} <span style="color:#7784a6;">Default: ${esc(defTxt)}.</span></p>`
+        + `</div>`
+        + `<div class="gt-ctrl">${ctrl}`
+        + (it.customized ? `<button type="button" class="so-btn so-btn-danger so-btn-sm" data-gt-reset="${esc(it.key)}">Reset</button>` : '')
+        + `</div></div>`;
+    }).join('');
+
+    container.querySelectorAll('input[type="checkbox"][data-gt-key]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const sp = cb.parentElement.querySelector('span');
+        if (sp) sp.textContent = cb.checked ? 'Enabled' : 'Disabled';
+      });
+    });
+  }
+
+  $('gt-search').addEventListener('input', renderGateContent);
+  $('gt-mod-only').addEventListener('change', renderGateContent);
+
+  $('gt-content').addEventListener('click', async (e) => {
+    const rb = e.target.closest('[data-gt-reset]');
+    if (!rb) return;
+    const k = rb.dataset.gtReset;
+    const res = await fetch(`${API}?action=tuning_reset`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'key', key: k }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadGatesStudio(); setStatus('gt-status', `Reset "${k}" to default.`, 'ok'); }
+    else setStatus('gt-status', data.error || 'Reset failed.', 'err');
+  });
+
+  $('gt-save-cat-btn').addEventListener('click', async () => {
+    const container = $('gt-content');
+    if (state.activeGateCat === 'core_settings' && !($('gt-search').value || '').trim()) {
+      if (!SETTINGS_API) { setStatus('gt-status', 'Settings API unavailable.', 'err'); return; }
+      const patch = {};
+      container.querySelectorAll('[data-core-key]').forEach((el) => {
+        const k = el.dataset.coreKey;
+        const t = el.dataset.coreType;
+        if (t === 'boolean') patch[k] = !!el.checked;
+        else if (t === 'integer') patch[k] = Number.parseInt(el.value, 10);
+        else if (t === 'number') patch[k] = Number.parseFloat(el.value);
+        else if (t === 'llm_connector') { const v = Number.parseInt(el.value, 10); patch[k] = v === 0 ? null : v; }
+        else patch[k] = el.value;
+      });
+      setStatus('gt-status', 'Saving core settings...');
+      try {
+        const res = await fetch(SETTINGS_API, {
+          method: 'PATCH', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Chim-Request': 'plugins' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (!res.ok) { setStatus('gt-status', data.error || 'Could not save core settings.', 'err'); return; }
+        await loadCoreSettingsLive();
+        renderGateContent();
+        setStatus('gt-status', `Saved ${Object.keys(patch).length} core setting(s) live.`, 'ok');
+      } catch (err) {
+        setStatus('gt-status', 'Save failed: ' + (err.message || err), 'err');
+      }
+      return;
+    }
+
+    const updates = {};
+    container.querySelectorAll('[data-gt-key]').forEach((el) => {
+      updates[el.dataset.gtKey] = el.dataset.gtType === 'bool' ? !!el.checked : Number.parseInt(el.value, 10);
+    });
+    if (!Object.keys(updates).length) return;
+    const res = await fetch(`${API}?action=tuning_save`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadGatesStudio(); setStatus('gt-status', `Saved ${Object.keys(updates).length} rule(s).`, 'ok'); }
+    else setStatus('gt-status', data.error || 'Save failed.', 'err');
+  });
+
+  $('gt-reset-cat-btn').addEventListener('click', async () => {
+    if (!confirm('Reset all rules in this category to defaults?')) return;
+    const res = await fetch(`${API}?action=tuning_reset`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'category', category: state.activeGateCat }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadGatesStudio(); setStatus('gt-status', 'Section reset to defaults.', 'ok'); }
+  });
+
+  $('gt-reset-all-btn').addEventListener('click', async () => {
+    if (!confirm('Reset EVERY tuning rule across all 6 categories to defaults?')) return;
+    const res = await fetch(`${API}?action=tuning_reset`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'all' }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadGatesStudio(); setStatus('gt-status', 'All tuning rules reset to defaults.', 'ok'); }
+  });
+
+  $('gt-import-file').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      const res = await fetch(`${API}?action=import_customizations`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        await loadGatesStudio();
+        const imp = data.imported || {};
+        setStatus('gt-status', `Imported preset: ${imp.tuning || 0} rules, ${imp.prompts || 0} prompts, ${imp.fertility || 0} fertility, ${imp.skooma || 0} skooma, ${imp.styles || 0} styles.`, 'ok');
+      } else {
+        setStatus('gt-status', data.error || 'Import failed.', 'err');
+      }
+    } catch (err) {
+      setStatus('gt-status', 'Could not parse preset JSON: ' + (err.message || err), 'err');
     }
   });
 

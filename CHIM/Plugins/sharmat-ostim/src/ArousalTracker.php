@@ -226,25 +226,27 @@ final class ArousalTracker
     }
 
     /**
-     * Converts session arousal (0..100) into an additive bonus to effective Desire (up to +50).
+     * Converts session arousal (0..100) into an additive bonus to effective Desire.
      */
-    public static function arousalBonusForDesire(int $arousal): int
+    public static function arousalBonusForDesire(int $arousal, int $bonusPct = 50): int
     {
-        return intdiv(max(0, min(100, $arousal)), 2);
+        $a = max(0, min(100, $arousal));
+        $pct = max(0, min(100, $bonusPct));
+        return (int) floor(($a * $pct) / 100);
     }
 
     /**
      * Short physical-state descriptor injected into prompts once warmed up.
      */
-    public static function describeLevel(int $arousal): string
+    public static function describeLevel(int $arousal, int $warm = 30, int $flushed = 55, int $eager = 80): string
     {
-        if ($arousal >= 80) {
+        if ($arousal >= $eager) {
             return 'deeply aroused and eager';
         }
-        if ($arousal >= 55) {
+        if ($arousal >= $flushed) {
             return 'flushed and visibly aroused';
         }
-        if ($arousal >= 30) {
+        if ($arousal >= $warm) {
             return 'warmed up and receptive';
         }
         return '';
