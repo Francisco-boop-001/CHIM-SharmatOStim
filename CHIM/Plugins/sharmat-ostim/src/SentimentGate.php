@@ -10,6 +10,8 @@ declare(strict_types=1);
 
 namespace SharmatOStim;
 
+use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
+use Chim\Managers\PluginManager\Api\PluginContext;
 use Chim\Managers\SentimentManager\SentimentManager;
 use Closure;
 use Throwable;
@@ -85,6 +87,108 @@ final class SentimentGate
     }
 
     /**
+     * Counts living human/adult bystanders near the player/NPC (excluding the player,
+     * the answering NPC, creatures, dead actors, and far actors).
+     *
+     * @return array{count: int, names: list<string>}
+     */
+    public static function countWitnesses(
+        ContextSectionsPayload $payload,
+        PluginContext $context,
+        ?int $npcCid,
+        ?string $npcName,
+    ): array {
+        $npcLower = strtolower(trim((string) ($npcName ?? '')));
+        $names = [];
+        $seen = [];
+
+        $addName = static function (string $nm) use (&$names, &$seen, $npcLower): void {
+            $trim = trim($nm);
+            $low = strtolower($trim);
+            if ($trim === '' || $low === 'player' || ($npcLower !== '' && $low === $npcLower) || isset($seen[$low])) {
+                return;
+            }
+            $seen[$low] = true;
+            $names[] = $trim;
+        };
+
+        $rawRows = $payload->sections['nearbyActors'] ?? null;
+        if (is_array($rawRows)) {
+            foreach ($rawRows as $row) {
+                if (is_string($row)) {
+                    $addName($row);
+                    continue;
+                }
+                if (!is_array($row)) {
+                    continue;
+                }
+                if (!empty($row['dead']) || !empty($row['is_creature']) || !empty($row['far']) || !empty($row['player'])) {
+                    continue;
+                }
+                if (isset($row['distance']) && is_numeric($row['distance']) && (float) $row['distance'] > 750.0) {
+                    continue;
+                }
+                $rcid = isset($row['character_id']) && is_numeric($row['character_id'])
+                    ? (int) $row['character_id']
+                    : (isset($row['characterId']) && is_numeric($row['characterId']) ? (int) $row['characterId'] : 0);
+                if ($npcCid !== null && $npcCid > 0 && $rcid === $npcCid) {
+                    continue;
+                }
+                $nm = (string) ($row['name'] ?? ($row['display_name'] ?? ''));
+                $addName($nm);
+            }
+            return ['count' => count($names), 'names' => $names];
+        }
+
+        try {
+            $worldNearby = $context->core()->world()->nearbyActors();
+            if (is_array($worldNearby)) {
+                foreach (is_array($worldNearby['actors'] ?? null) ? $worldNearby['actors'] : [] as $actor) {
+                    if (!is_array($actor)) {
+                        continue;
+                    }
+                    $rcid = (int) ($actor['characterId'] ?? 0);
+                    if ($npcCid !== null && $npcCid > 0 && $rcid === $npcCid) {
+                        continue;
+                    }
+                    $addName((string) ($actor['name'] ?? ''));
+                }
+                foreach (is_array($worldNearby['others'] ?? null) ? $worldNearby['others'] : [] as $other) {
+                    if (!is_array($other) || !empty($other['dead']) || !empty($other['is_creature']) || !empty($other['far'])) {
+                        continue;
+                    }
+                    if (isset($other['distance']) && is_numeric($other['distance']) && (float) $other['distance'] > 750.0) {
+                        continue;
+                    }
+                    $addName((string) ($other['name'] ?? ''));
+                }
+            }
+        } catch (Throwable) {
+            // No world snapshot available offline.
+        }
+
+        return ['count' => count($names), 'names' => $names];
+    }
+
+    /**
+     * Checks whether the NPC's privacy preference blocks an act given $witnessCount.
+     *
+     * @param array<string, mixed>|null $profile
+     */
+    public static function isPrivacyBlocked(?array $profile, int $witnessCount): bool
+    {
+        if ($witnessCount <= 0) {
+            return false;
+        }
+        $pref = strtolower(trim((string) ($profile['privacy_preference'] ?? 'discreet')));
+        return match ($pref) {
+            'exhibitionist' => false,
+            'opportunistic' => $witnessCount >= 3,
+            default => true, // discreet
+        };
+    }
+
+    /**
      * Evaluates whether an action of $category may be offered to the given NPC.
      *
      * @param array{
@@ -98,13 +202,19 @@ final class SentimentGate
      *   open_mode?: bool,
      *   bold_mode?: bool,
      *   skooma_affects_intimacy?: bool,
-     *   skooma_addiction_bargain?: bool
+     *   skooma_addiction_bargain?: bool,
+     *   enable_arousal_warmup?: bool,
+     *   enforce_privacy_witnesses?: bool,
+     *   enforce_worker_payment?: bool
      * } $thresholds
      * @param array<string, int>|null $vector Pre-fetched sentiment vector, or null if absent.
      * @param array<string, mixed>|null $profile Optional NPC intimacy profile.
      * @param string|null $actionName Optional wire action name for hard-limit checks.
      * @param int $skoomaStage Active Skooma stage (0=sober, 1=euphoric, 2=wired, 3=withdrawal).
      * @param bool $bargainBlocked True when NPC was recently stiffed and refuses new bargains until paid upfront.
+     * @param int $arousal Session warm-up arousal (0..100).
+     * @param int $witnessCount Count of living adult bystanders nearby.
+     * @param bool $workerUnpaidBlock True when worker NPC has an outstanding unpaid fee.
      */
     public static function evaluate(
         string $category,
@@ -115,8 +225,17 @@ final class SentimentGate
         ?string $actionName = null,
         int $skoomaStage = 0,
         bool $bargainBlocked = false,
+        int $arousal = 0,
+        int $witnessCount = 0,
+        bool $workerUnpaidBlock = false,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
+            // Even RemoveClothes obeys privacy witnesses when enforced.
+            if ($actionName === 'RemoveClothes' && (bool) ($thresholds['enforce_privacy_witnesses'] ?? false)) {
+                if (self::isPrivacyBlocked($profile, $witnessCount)) {
+                    return false;
+                }
+            }
             return true;
         }
 
@@ -124,7 +243,7 @@ final class SentimentGate
             return false;
         }
 
-        // Enforce personal hard limits regardless of world mode or sentiments.
+        // Enforce personal hard limits regardless of world mode, arousal, or sentiments.
         if ($profile !== null && $actionName !== null && IntimacyProfileStore::hasHardLimit($profile, $actionName)) {
             return false;
         }
@@ -135,23 +254,46 @@ final class SentimentGate
             return false;
         }
 
+        $isSexualCat = in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true);
+
+        // Enforce real witness privacy rules for sexual acts & undressing.
+        if ((bool) ($thresholds['enforce_privacy_witnesses'] ?? false)
+            && ($isSexualCat || $actionName === 'RemoveClothes')
+            && self::isPrivacyBlocked($profile, $witnessCount)) {
+            return false;
+        }
+
+        $isWorker = (bool) ($profile['is_worker'] ?? false);
+        $skoomaBargain = !$bargainBlocked && (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
+
+        // Enforce worker payment gate (Skooma L3 bargain overrides only if explicitly enabled and not stiffed).
+        if ((bool) ($thresholds['enforce_worker_payment'] ?? false) && $isWorker && $workerUnpaidBlock && $isSexualCat && !$skoomaBargain) {
+            return false;
+        }
+
         if (!$thresholds['use_sentiments']) {
             return true;
         }
 
         $openMode = (bool) ($thresholds['open_mode'] ?? false);
         $boldMode = (bool) ($thresholds['bold_mode'] ?? false) || (bool) ($profile['is_bold'] ?? false);
-        $isWorker = (bool) ($profile['is_worker'] ?? false);
         $skoomaAffects = (bool) ($thresholds['skooma_affects_intimacy'] ?? false);
-        $skoomaBargain = !$bargainBlocked && (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
+        $arousalEnabled = (bool) ($thresholds['enable_arousal_warmup'] ?? false);
+        $arousalBonus = $arousalEnabled ? ArousalTracker::arousalBonusForDesire($arousal) : 0;
 
         if ($vector === null) {
-            return $openMode || $isWorker || ($skoomaBargain && $category === self::CATEGORY_SEXUAL) || $thresholds['allow_when_no_sentiment'];
+            if ($openMode || $isWorker || ($skoomaBargain && $category === self::CATEGORY_SEXUAL) || $thresholds['allow_when_no_sentiment']) {
+                return true;
+            }
+            if ($arousalEnabled && $arousal >= 60 && $category === self::CATEGORY_AFFECTION_LIGHT) {
+                return true;
+            }
+            return false;
         }
 
         $love = $vector['Love'] ?? 0;
         $affection = $vector['Affection'] ?? 0;
-        $desire = $vector['Desire'] ?? 0;
+        $desire = min(100, ($vector['Desire'] ?? 0) + $arousalBonus);
         $trust = $vector['Trust'] ?? 0;
         $maxNegative = max(
             $vector['Distrust'] ?? 0,
@@ -161,7 +303,7 @@ final class SentimentGate
             $vector['Contempt'] ?? 0,
         );
 
-        // Negative ceiling is ALWAYS honored even in open/bold/worker/bargain modes.
+        // Negative ceiling is ALWAYS honored even in open/bold/worker/bargain/arousal modes.
         if ($maxNegative >= $thresholds['max_negative_block']) {
             return false;
         }
@@ -219,7 +361,10 @@ final class SentimentGate
      *   open_mode?: bool,
      *   bold_mode?: bool,
      *   skooma_affects_intimacy?: bool,
-     *   skooma_addiction_bargain?: bool
+     *   skooma_addiction_bargain?: bool,
+     *   enable_arousal_warmup?: bool,
+     *   enforce_privacy_witnesses?: bool,
+     *   enforce_worker_payment?: bool
      * } $thresholds
      * @param array<string, mixed>|null $profile
      */
@@ -234,8 +379,16 @@ final class SentimentGate
         ?string $actionName = null,
         int $skoomaStage = 0,
         bool $bargainBlocked = false,
+        int $arousal = 0,
+        int $witnessCount = 0,
+        bool $workerUnpaidBlock = false,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
+            if ($actionName === 'RemoveClothes' && (bool) ($thresholds['enforce_privacy_witnesses'] ?? false)) {
+                if (self::isPrivacyBlocked($profile, $witnessCount)) {
+                    return false;
+                }
+            }
             return true;
         }
         if (self::isProtectedMinorName($actorName)) {
@@ -248,10 +401,21 @@ final class SentimentGate
             && in_array($category, [self::CATEGORY_SEXUAL, self::CATEGORY_SEXUAL_ANAL], true)) {
             return false;
         }
-        if (!$thresholds['use_sentiments']) {
-            return true;
-        }
-        $vector = $this->vectorFor($playthroughId, $characterId, $gamets);
-        return self::evaluate($category, $actorName, $vector, $thresholds, $profile, $actionName, $skoomaStage, $bargainBlocked);
+        $vector = $thresholds['use_sentiments']
+            ? $this->vectorFor($playthroughId, $characterId, $gamets)
+            : null;
+        return self::evaluate(
+            $category,
+            $actorName,
+            $vector,
+            $thresholds,
+            $profile,
+            $actionName,
+            $skoomaStage,
+            $bargainBlocked,
+            $arousal,
+            $witnessCount,
+            $workerUnpaidBlock,
+        );
     }
 }

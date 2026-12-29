@@ -17,11 +17,13 @@ use Chim\Managers\PluginManager\Api\ActionOutcome;
 use Chim\Managers\PluginManager\Api\ActionProvider;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
+use SharmatOStim\ArousalTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
+use SharmatOStim\WorkerLedger;
 use Throwable;
 
 final class SharmatAction implements ActionProvider
@@ -47,6 +49,8 @@ final class SharmatAction implements ActionProvider
         private readonly bool $isDirectionAction = false,
         private readonly ?SkoomaTracker $skoomaTracker = null,
         private readonly bool $isInternalOnly = false,
+        private readonly ?ArousalTracker $arousalTracker = null,
+        private readonly ?WorkerLedger $workerLedger = null,
     ) {
     }
 
@@ -100,6 +104,67 @@ final class SharmatAction implements ActionProvider
         }
 
         $thresholds = self::readThresholds($this->pluginContext);
+        $vector = $this->sentimentGate->vectorFor($context->playthroughId, $context->npcCharacterId, $context->gamets);
+
+        // Special visibility rules for worker waiver / quit actions.
+        if ($this->wireName === 'GiveFreeService') {
+            if ($profile === null || empty($profile['is_worker'])) {
+                return null;
+            }
+            if ($this->workerLedger === null) {
+                return null;
+            }
+            $ws = $this->workerLedger->getState(
+                $this->pluginContext,
+                $context->npcCharacterId,
+                $context->npcName,
+                $profile,
+                $vector,
+                self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
+                self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+            );
+            if ((int) $ws['effective_price'] <= 0 || !empty($ws['can_proceed'])) {
+                return null;
+            }
+            $warmth = max((int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0));
+            return ($warmth >= 65 || !empty($thresholds['open_mode'])) ? $this->descriptionText : null;
+        }
+        if ($this->wireName === 'QuitProstitution') {
+            if ($profile === null || empty($profile['is_worker'])) {
+                return null;
+            }
+            $love = (int) ($vector['Love'] ?? 0);
+            $aff = (int) ($vector['Affection'] ?? 0);
+            return ($love >= 80 && $aff >= 75) ? $this->descriptionText : null;
+        }
+
+        $arousal = 0;
+        if ($this->arousalTracker !== null && $thresholds['enable_arousal_warmup']) {
+            $decay = (float) self::safeIntSetting($this->pluginContext, 'arousal_decay_per_hour', 15);
+            $ast = $this->arousalTracker->getState($this->pluginContext, $context->npcCharacterId, $context->npcName, $context->gamets, $decay);
+            $arousal = (int) ($ast['arousal'] ?? 0);
+        }
+
+        $witnessCount = 0;
+        if ($thresholds['enforce_privacy_witnesses']) {
+            $w = SentimentGate::countWitnesses($context, $this->pluginContext, $context->npcCharacterId, $context->npcName);
+            $witnessCount = $w['count'];
+        }
+
+        $workerUnpaidBlock = false;
+        if ($thresholds['enforce_worker_payment'] && $profile !== null && !empty($profile['is_worker']) && $this->workerLedger !== null) {
+            $ws = $this->workerLedger->getState(
+                $this->pluginContext,
+                $context->npcCharacterId,
+                $context->npcName,
+                $profile,
+                $vector,
+                self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
+                self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+            );
+            $workerUnpaidBlock = empty($ws['can_proceed']);
+        }
+
         $allowed = $this->sentimentGate->allows(
             $this->sentimentCategory,
             $context->playthroughId,
@@ -111,6 +176,9 @@ final class SharmatAction implements ActionProvider
             $this->wireName,
             $skoomaStage,
             $bargainBlocked,
+            $arousal,
+            $witnessCount,
+            $workerUnpaidBlock,
         );
 
         return $allowed ? $this->descriptionText : null;
@@ -124,11 +192,28 @@ final class SharmatAction implements ActionProvider
     public function execute(ActionCall $call): ActionOutcome
     {
         if (!$this->isGameBacked) {
+            $npcName = trim((string) ($call->reply->data['character'] ?? ''));
+            if ($this->wireName === 'GiveFreeService') {
+                if ($this->workerLedger !== null) {
+                    $window = self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900);
+                    $this->workerLedger->grantWaiver($this->pluginContext, 0, $npcName, $window);
+                }
+                return ActionOutcome::accepted(null, ['waived' => true]);
+            }
+            if ($this->wireName === 'QuitProstitution') {
+                if ($this->workerLedger !== null) {
+                    $this->workerLedger->resetActor($this->pluginContext, 0, $npcName);
+                }
+                return ActionOutcome::accepted(null, ['quit_worker' => true]);
+            }
             // Server-only RefuseSex action keeps the LLM's spoken refusal line untouched.
             $reason = self::truncateUtf8((string) ($call->arguments['reason'] ?? 'declined'), ActionOutcome::MAX_VALUE_BYTES);
             $finalReason = $reason !== '' ? $reason : 'declined';
             if ($this->intimacyMemory !== null) {
-                $this->intimacyMemory->recordRefusal($this->pluginContext, 0, '', $finalReason);
+                $this->intimacyMemory->recordRefusal($this->pluginContext, 0, $npcName, $finalReason);
+            }
+            if ($this->arousalTracker !== null && $npcName !== '') {
+                $this->arousalTracker->addGain($this->pluginContext, 0, $npcName, -25);
             }
             return ActionOutcome::accepted(null, [
                 'refused' => true,
@@ -166,7 +251,10 @@ final class SharmatAction implements ActionProvider
      *   open_mode: bool,
      *   bold_mode: bool,
      *   skooma_affects_intimacy: bool,
-     *   skooma_addiction_bargain: bool
+     *   skooma_addiction_bargain: bool,
+     *   enable_arousal_warmup: bool,
+     *   enforce_privacy_witnesses: bool,
+     *   enforce_worker_payment: bool
      * }
      */
     public static function readThresholds(PluginContext $context): array
@@ -183,7 +271,19 @@ final class SharmatAction implements ActionProvider
             'bold_mode' => (bool) $context->setting('bold_mode'),
             'skooma_affects_intimacy' => self::safeBoolSetting($context, 'skooma_affects_intimacy', false),
             'skooma_addiction_bargain' => self::safeBoolSetting($context, 'skooma_addiction_bargain', false),
+            'enable_arousal_warmup' => self::safeBoolSetting($context, 'enable_arousal_warmup', false),
+            'enforce_privacy_witnesses' => self::safeBoolSetting($context, 'enforce_privacy_witnesses', false),
+            'enforce_worker_payment' => self::safeBoolSetting($context, 'enforce_worker_payment', false),
         ];
+    }
+
+    private static function safeIntSetting(PluginContext $context, string $key, int $default): int
+    {
+        try {
+            return (int) $context->setting($key);
+        } catch (Throwable) {
+            return $default;
+        }
     }
 
     private static function safeBoolSetting(PluginContext $context, string $key, bool $default): bool

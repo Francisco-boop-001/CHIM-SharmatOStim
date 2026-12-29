@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "0.7.3",
+    "version": "0.8.0",
     "description": "Living intimacy & substance system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, uploadable 7k+ scene DB, per-NPC sexual personalities & two-tier kinks with LLM auto-generation, afterglow memory, Fertility Mode Reloaded / FMR NG, and Skooma / Moon Sugar / Sleeping Tree Sap with addiction, withdrawal, and native TTS voice FX.",
     "authors": [
         {
@@ -74,6 +74,26 @@
             "min": 0,
             "max": 300,
             "label": "Orgasm Turn Cooldown Seconds",
+            "group": "Scene Events"
+        },
+        "enable_scene_change_turns": {
+            "type": "boolean",
+            "default": true,
+            "label": "Allow Position Change Reactions",
+            "group": "Scene Events"
+        },
+        "scene_change_turn_cooldown_seconds": {
+            "type": "integer",
+            "default": 25,
+            "min": 5,
+            "max": 180,
+            "label": "Position Change Cooldown Seconds",
+            "group": "Scene Events"
+        },
+        "enable_pillow_talk_turns": {
+            "type": "boolean",
+            "default": true,
+            "label": "Auto Pillow Talk On Scene End",
             "group": "Scene Events"
         },
         "use_sentiments": {
@@ -223,6 +243,58 @@
             "type": "boolean",
             "default": true,
             "label": "Allow In Scene Direction Actions",
+            "group": "Intimacy Profiles"
+        },
+        "enable_arousal_warmup": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Session Arousal Warm Up",
+            "group": "Intimacy Profiles"
+        },
+        "arousal_decay_per_hour": {
+            "type": "integer",
+            "default": 15,
+            "min": 0,
+            "max": 60,
+            "label": "Arousal Decay Per Game Hour",
+            "group": "Intimacy Profiles"
+        },
+        "enable_courtship_nudges": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Courtship & Initiative Nudges",
+            "group": "Intimacy Profiles"
+        },
+        "enforce_privacy_witnesses": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enforce Witness Privacy Gates",
+            "group": "Intimacy Profiles"
+        },
+        "enable_nudity_awareness": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Player & NPC Nudity Awareness",
+            "group": "Intimacy Profiles"
+        },
+        "enforce_worker_payment": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enforce Paid Worker Gold Gate",
+            "group": "Intimacy Profiles"
+        },
+        "worker_paid_window_seconds": {
+            "type": "integer",
+            "default": 900,
+            "min": 120,
+            "max": 3600,
+            "label": "Worker Paid Window Seconds",
+            "group": "Intimacy Profiles"
+        },
+        "worker_affinity_discounts": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Worker Affinity Discounts",
             "group": "Intimacy Profiles"
         },
         "skooma_enabled": {
@@ -485,6 +557,18 @@
             "available_to": ["npc", "follower"],
             "confirmation": "none"
         },
+        "GiveFreeService": {
+            "cooldown_seconds": 30,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none"
+        },
+        "QuitProstitution": {
+            "cooldown_seconds": 60,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none"
+        },
         "SkoomaFx": {
             "cooldown_seconds": 1,
             "cooldown_scope": "actor",
@@ -583,6 +667,38 @@
             "roles": ["initiator", "partner", "third", "fourth", "fifth"],
             "visible_to_npcs": true,
             "lifetime_hours": 6
+        },
+        "ocum_event": {
+            "description": "An optional OCum Ascended finish/applied event occurred during an OStim scene.",
+            "fields": {
+                "kind": {
+                    "type": "string",
+                    "description": "Event kind: shoot or applied."
+                },
+                "area": {
+                    "type": "string",
+                    "description": "Body area reported by OCum when available."
+                },
+                "scene_id": {
+                    "type": "string",
+                    "description": "OStim scene identifier."
+                },
+                "amount_ml": {
+                    "type": "number",
+                    "description": "Fluid volume reported by OCum."
+                },
+                "orgasmer_name": {
+                    "type": "string",
+                    "description": "Actor who finished."
+                },
+                "target_name": {
+                    "type": "string",
+                    "description": "Target actor name when present."
+                }
+            },
+            "roles": ["actor", "partner"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 2
         },
         "fertility_status": {
             "description": "An NPC's Fertility Mode pregnancy, recovery, cycle phase, or cleared status changed.",

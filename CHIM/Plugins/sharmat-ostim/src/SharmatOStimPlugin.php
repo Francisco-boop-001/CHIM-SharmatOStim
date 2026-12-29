@@ -34,6 +34,7 @@ final class SharmatOStimPlugin implements PluginInterface
     public const EVENT_SCENE_CHANGED = 'plugin.sharmat-ostim.scene_changed';
     public const EVENT_ACTOR_ORGASM = 'plugin.sharmat-ostim.actor_orgasm';
     public const EVENT_SCENE_ENDED = 'plugin.sharmat-ostim.scene_ended';
+    public const EVENT_OCUM_EVENT = 'plugin.sharmat-ostim.ocum_event';
 
     public const EVENT_FERTILITY_STATUS = 'plugin.sharmat-ostim.fertility_status';
     public const EVENT_FERTILITY_CONCEPTION = 'plugin.sharmat-ostim.fertility_conception';
@@ -55,6 +56,8 @@ final class SharmatOStimPlugin implements PluginInterface
     private SkoomaTracker $skoomaTracker;
     private SkoomaPromptStore $skoomaPrompts;
     private SpeakStyleStore $styleStore;
+    private ArousalTracker $arousalTracker;
+    private WorkerLedger $workerLedger;
 
     /** @var array<string, mixed>|null Active NPC Skooma state correlated within the current dialogue HTTP request for tts.text. */
     private ?array $activeTurnSkoomaState = null;
@@ -73,8 +76,12 @@ final class SharmatOStimPlugin implements PluginInterface
         ?SkoomaTracker $skoomaTracker = null,
         ?SkoomaPromptStore $skoomaPrompts = null,
         ?SpeakStyleStore $styleStore = null,
+        ?ArousalTracker $arousalTracker = null,
+        ?WorkerLedger $workerLedger = null,
     ) {
         $this->styleStore = $styleStore ?? new SpeakStyleStore();
+        $this->arousalTracker = $arousalTracker ?? new ArousalTracker();
+        $this->workerLedger = $workerLedger ?? new WorkerLedger();
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
         $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog();
@@ -92,6 +99,8 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->sentimentGate,
             $this->fertilityTracker,
             $this->styleStore,
+            $this->arousalTracker,
+            $this->workerLedger,
         );
         $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker();
         $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore();
@@ -101,7 +110,16 @@ final class SharmatOStimPlugin implements PluginInterface
     {
         $context = $registrar->context();
 
-        foreach (ActionCatalog::all($context, $this->sentimentGate, $this->sceneTracker, $this->profileStore, $this->intimacyMemory, $this->skoomaTracker) as $action) {
+        foreach (ActionCatalog::all(
+            $context,
+            $this->sentimentGate,
+            $this->sceneTracker,
+            $this->profileStore,
+            $this->intimacyMemory,
+            $this->skoomaTracker,
+            $this->arousalTracker,
+            $this->workerLedger,
+        ) as $action) {
             $registrar->action($action);
         }
 
@@ -177,6 +195,8 @@ final class SharmatOStimPlugin implements PluginInterface
                 $this->fertilityTracker->clearAll($context);
                 $this->intimacyMemory->clearAll($context);
                 $this->skoomaTracker->clearAll($context);
+                $this->arousalTracker->clearAll($context);
+                $this->workerLedger->clearAll($context);
             },
         );
 
@@ -185,11 +205,12 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->registerProfileRoutes($registrar, $context);
         $this->registerSkoomaRoutes($registrar, $context);
         $this->registerSpeakStyleRoutes($registrar, $context);
+        $this->registerArousalAndWorkerRoutes($registrar, $context);
     }
 
     /**
-     * Deferred handler: auto-generates missing adult NPC intimacy profiles in the background
-     * when meeting an NPC for the first time ("Generate as NPCs are Met").
+     * Deferred handler: updates arousal / worker quit / Skooma bargain tick and auto-generates
+     * missing adult NPC intimacy profiles in the background.
      */
     public function onDialogueReplyCompleted(PluginContext $context, DialogueReplyCompletedEvent $event, int $nowUnix = 0): ?array
     {
@@ -199,6 +220,54 @@ final class SharmatOStimPlugin implements PluginInterface
         $cid = $event->npcCharacterId;
         if ($cid === null || $cid <= 0) {
             return null;
+        }
+
+        // Persist worker quit / waiver / refusal with the exact integer character ID.
+        $chosenAction = is_string($event->data['action'] ?? null) ? trim((string) $event->data['action']) : '';
+        if ($chosenAction === 'QuitProstitution') {
+            $prof = $this->profileStore->get($context, $cid);
+            if ($prof !== null && !empty($prof['is_worker'])) {
+                $prof['is_worker'] = false;
+                $prof['source'] = 'user';
+                $this->profileStore->save($context, $cid, $prof, forceOverwriteUser: true, nowUnix: $nowUnix);
+            }
+            $this->workerLedger->resetActor($context, $cid, '');
+        } elseif ($chosenAction === 'GiveFreeService') {
+            $window = 900;
+            try {
+                $window = max(120, min(3600, (int) $context->setting('worker_paid_window_seconds')));
+            } catch (Throwable) {
+                // default
+            }
+            $this->workerLedger->grantWaiver($context, $cid, '', $window, $nowUnix);
+        } elseif ($chosenAction === 'RefuseSex') {
+            $this->arousalTracker->addGain($context, $cid, '', -25, $event->gamets, $nowUnix);
+        } else {
+            // Subtle warm-up gain during warm out-of-scene conversation (rate-limited).
+            $arousalOn = false;
+            $decay = 15.0;
+            try {
+                $arousalOn = (bool) $context->setting('enable_arousal_warmup');
+                $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
+            } catch (Throwable) {
+                // ignore
+            }
+            if ($arousalOn && !$this->sceneTracker->isActorInScene($context, $cid, null)) {
+                $vec = $this->sentimentGate->vectorFor((string) ($event->playthroughId ?? ''), $cid, $event->gamets);
+                if ($vec !== null && max($vec['Affection'] ?? 0, $vec['Desire'] ?? 0, $vec['Love'] ?? 0) >= 30) {
+                    $this->arousalTracker->addGain(
+                        $context,
+                        $cid,
+                        '',
+                        4,
+                        $event->gamets,
+                        $nowUnix,
+                        $decay,
+                        'dialogue',
+                        ArousalTracker::DIALOGUE_GAIN_COOLDOWN_SEC,
+                    );
+                }
+            }
         }
 
         // Advance unpaid Skooma bargain tick & maintain/clear in-world Skooma FX.
@@ -791,7 +860,8 @@ final class SharmatOStimPlugin implements PluginInterface
     }
 
     /**
-     * Triggers one brief follow-up line when a game-side action fails on its first report.
+     * Triggers follow-up reactions on first action failure, and updates arousal / undressed
+     * state on successful affectionate/undressing actions.
      */
     public function onActionCompleted(PluginContext $context, ActionCompletedPayload $payload): ActionCompletedPayload
     {
@@ -799,6 +869,30 @@ final class SharmatOStimPlugin implements PluginInterface
             return $payload;
         }
         if (!$context->setting('enabled') || !$payload->firstResult || $payload->actorCharacterId === null) {
+            return $payload;
+        }
+        if ($payload->status === 'succeeded') {
+            $cid = $payload->actorCharacterId;
+            $delta = match ($payload->action) {
+                'Hug', 'HoldHands' => 10,
+                'Kiss', 'StartMassage' => 18,
+                'RemoveClothes' => 15,
+                default => 0,
+            };
+            if ($delta > 0) {
+                $decay = 15.0;
+                try {
+                    $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
+                } catch (Throwable) {
+                    // default
+                }
+                $this->arousalTracker->addGain($context, $cid, '', $delta, 0, 0, $decay);
+            }
+            if ($payload->action === 'RemoveClothes') {
+                $this->arousalTracker->setUndressed($context, $cid, '', true);
+            } elseif ($payload->action === 'PutOnClothes') {
+                $this->arousalTracker->setUndressed($context, $cid, '', false);
+            }
             return $payload;
         }
         if ($payload->status !== 'failed') {
@@ -988,21 +1082,34 @@ final class SharmatOStimPlugin implements PluginInterface
             self::EVENT_SCENE_STARTED => (function () use ($context, $payload, $nowUnix): void {
                 $this->sceneTracker->recordSceneStarted($context, $payload->event, $nowUnix);
                 $this->intimacyMemory->recordSceneStarted($context, $payload->event, $nowUnix);
+                $this->bumpSceneStartArousal($context, $payload->event, $nowUnix);
                 $this->trackBargainForSceneEvent($context, $payload->event, started: true, nowUnix: $nowUnix);
             })(),
             self::EVENT_SCENE_CHANGED => (function () use ($context, $payload, $nowUnix): void {
                 $this->sceneTracker->recordSceneChanged($context, $payload->event, $nowUnix);
                 $this->intimacyMemory->recordSceneChanged($context, $payload->event, $nowUnix);
+                $this->bumpSceneChangedArousal($context, $payload->event, $nowUnix);
+                $this->maybeDispatchSceneChangeTurn($context, $payload->event, $nowUnix);
             })(),
-            self::EVENT_ACTOR_ORGASM => $this->intimacyMemory->recordOrgasm($context, $payload->event, $nowUnix),
+            self::EVENT_ACTOR_ORGASM => (function () use ($context, $payload, $nowUnix): void {
+                $this->intimacyMemory->recordOrgasm($context, $payload->event, $nowUnix);
+                $this->coolOrgasmArousal($context, $payload->event, $nowUnix);
+            })(),
+            self::EVENT_OCUM_EVENT => (function () use ($context, $payload, $nowUnix): void {
+                $this->sceneTracker->recordOCum($context, $payload->event, $nowUnix);
+                $this->intimacyMemory->recordOCum($context, $payload->event, $nowUnix);
+            })(),
             self::EVENT_SCENE_ENDED => (function () use ($context, $payload, $nowUnix): void {
                 $evPayload = is_array($payload->event['payload'] ?? null) ? $payload->event['payload'] : [];
                 $sid = (string) ($evPayload['scene_id'] ?? '');
                 $names = is_array($evPayload['participants'] ?? null) ? $evPayload['participants'] : [];
                 $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $names) : ['summary' => ''];
-                $this->intimacyMemory->recordSceneEnded($context, $payload->event, (string) ($desc['summary'] ?? ''), $nowUnix);
+                $summary = (string) ($desc['summary'] ?? '');
+                $this->intimacyMemory->recordSceneEnded($context, $payload->event, $summary, $nowUnix);
+                $this->settleWorkersForSceneEnd($context, $payload->event, $nowUnix);
                 $this->sceneTracker->recordSceneEnded($context, $payload->event);
-                $this->trackBargainForSceneEvent($context, $payload->event, started: false, nowUnix: $nowUnix);
+                $bargainFiredIds = $this->trackBargainForSceneEvent($context, $payload->event, started: false, nowUnix: $nowUnix);
+                $this->maybeDispatchPillowTalkTurn($context, $payload->event, $summary, $bargainFiredIds, $nowUnix);
             })(),
             self::EVENT_FERTILITY_STATUS => $this->fertilityTracker->recordStatus($context, $payload->event, $nowUnix),
             self::EVENT_FERTILITY_CONCEPTION => $this->fertilityTracker->recordConception($context, $payload->event, $nowUnix),
@@ -1019,6 +1126,7 @@ final class SharmatOStimPlugin implements PluginInterface
                     : (is_array($payload->event['characters'] ?? null) ? $payload->event['characters'] : []),
                 (int) ($payload->event['gamets'] ?? 0),
                 $nowUnix,
+                (string) ($payload->event['playthrough_id'] ?? ''),
             ),
             default => null,
         };
@@ -1027,11 +1135,12 @@ final class SharmatOStimPlugin implements PluginInterface
     }
 
     /**
-     * Deferred handler for stored context events (catches consume_item and death/resurrection).
+     * Deferred handler for stored context events (catches consume_item, items_transferred,
+     * equipment_changed, and death/resurrection).
      */
     public function onGameEventRecorded(PluginContext $context, GameEventRecordedEvent $event, int $nowUnix = 0): void
     {
-        if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+        if (!$context->setting('enabled')) {
             return;
         }
         if ($event->eventType !== 'npc.action' && $event->eventType !== 'player.action') {
@@ -1044,6 +1153,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $event->charactersPresent,
             $event->gamets,
             $nowUnix,
+            (string) ($event->playthroughId ?? ''),
         );
     }
 
@@ -1181,12 +1291,14 @@ final class SharmatOStimPlugin implements PluginInterface
      * Updates bargain state on OStim scene start/end and triggers immediate owed demand bark.
      *
      * @param array<string, mixed> $event
+     * @return list<int> Character IDs that received an owed demand bark (so pillow talk skips duplicates).
      */
-    private function trackBargainForSceneEvent(PluginContext $context, array $event, bool $started, int $nowUnix = 0): void
+    private function trackBargainForSceneEvent(PluginContext $context, array $event, bool $started, int $nowUnix = 0): array
     {
         if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
-            return;
+            return [];
         }
+        $firedIds = [];
         $gamets = (int) ($event['gamets'] ?? 0);
         $chars = is_array($event['characters_present'] ?? null)
             ? $event['characters_present']
@@ -1205,21 +1317,313 @@ final class SharmatOStimPlugin implements PluginInterface
             } else {
                 $ended = $this->skoomaTracker->recordBargainSceneEnded($context, $cid, $nm, $gamets, $nowUnix);
                 if ($ended !== null && ($ended['bargain_status'] ?? '') === 'owed' && $cid > 0) {
-                    $this->dispatchCravingBark(
+                    $sent = $this->dispatchCravingBark(
                         $context,
                         $cid,
                         'You just went through with an intimate scene during skooma withdrawal expecting skooma in return and have not been paid yet. Demand the bottle right now.',
                         $nowUnix,
                         bypassCooldown: true,
                     );
+                    if ($sent) {
+                        $firedIds[] = $cid;
+                    }
                     $this->dispatchSkoomaFx($context, $cid, SkoomaTracker::pickStageIdle(3, false, false, $nowUnix), 0.0, false);
                 }
+            }
+        }
+        return $firedIds;
+    }
+
+    /**
+     * Registers REST routes for live arousal & worker ledger inspection / test actions.
+     */
+    private function registerArousalAndWorkerRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'arousal/state/{character_id}', function (PluginRoute $route) use ($context): ApiResponse {
+            $cid = (int) ($route->params['character_id'] ?? 0);
+            if ($cid <= 0) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid character_id']);
+            }
+            $decay = 15.0;
+            try {
+                $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
+            } catch (Throwable) {
+                // default
+            }
+            return new ApiResponse(200, ['ok' => true, 'arousal' => $this->arousalTracker->getState($context, $cid, '', 0, $decay)]);
+        });
+
+        $registrar->route('POST', 'arousal/action', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid JSON']);
+            }
+            $cid = (int) ($body['character_id'] ?? 0);
+            $name = trim((string) ($body['name'] ?? ''));
+            $op = strtolower(trim((string) ($body['op'] ?? 'set')));
+            if ($cid <= 0 && $name === '') {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Missing character_id or name']);
+            }
+            $level = $op === 'reset' ? 0 : (int) ($body['level'] ?? 0);
+            $state = $this->arousalTracker->setLevel($context, $cid, $name, $level);
+            return new ApiResponse(200, ['ok' => true, 'arousal' => $state]);
+        });
+
+        $registrar->route('GET', 'worker/state/{character_id}', function (PluginRoute $route) use ($context): ApiResponse {
+            $cid = (int) ($route->params['character_id'] ?? 0);
+            if ($cid <= 0) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid character_id']);
+            }
+            $profile = $this->profileStore->get($context, $cid) ?? [];
+            $ws = $this->workerLedger->getState($context, $cid, '', $profile, null);
+            return new ApiResponse(200, ['ok' => true, 'worker_ledger' => $ws]);
+        });
+
+        $registrar->route('POST', 'worker/action', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid JSON']);
+            }
+            $cid = (int) ($body['character_id'] ?? 0);
+            $name = trim((string) ($body['name'] ?? ''));
+            $op = strtolower(trim((string) ($body['op'] ?? 'reset')));
+            if ($cid <= 0 && $name === '') {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Missing character_id or name']);
+            }
+            $profile = $cid > 0 ? ($this->profileStore->get($context, $cid) ?? []) : [];
+            $window = 900;
+            try {
+                $window = max(120, min(3600, (int) $context->setting('worker_paid_window_seconds')));
+            } catch (Throwable) {
+                // default
+            }
+            if ($op === 'waive') {
+                $this->workerLedger->grantWaiver($context, $cid, $name, $window);
+            } elseif ($op === 'pay_full') {
+                $price = max(1, (int) ($profile['worker_price_gold'] ?? 150));
+                $this->workerLedger->recordGoldReceived($context, $cid, $name, $price, $profile, null, false, $window);
+            } else {
+                $this->workerLedger->resetActor($context, $cid, $name);
+            }
+            return new ApiResponse(200, ['ok' => true, 'worker_ledger' => $this->workerLedger->getState($context, $cid, $name, $profile, null, false, $window)]);
+        });
+    }
+
+    /**
+     * Raises non-player scene participants to at least 60 arousal when a scene starts.
+     *
+     * @param array<string, mixed> $event
+     */
+    private function bumpSceneStartArousal(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $gamets = (int) ($event['gamets'] ?? 0);
+        foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
+            $this->arousalTracker->recordSceneReset($context, $cid, $nm, 60, $gamets, $nowUnix, floorOnly: true);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     */
+    private function bumpSceneChangedArousal(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $gamets = (int) ($event['gamets'] ?? 0);
+        $decay = 15.0;
+        try {
+            $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
+        } catch (Throwable) {
+            // default
+        }
+        foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
+            $this->arousalTracker->addGain($context, $cid, $nm, 8, $gamets, $nowUnix, $decay);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     */
+    private function coolOrgasmArousal(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $gamets = (int) ($event['gamets'] ?? 0);
+        $chars = is_array($event['characters_present'] ?? null) ? $event['characters_present'] : [];
+        foreach ($chars as $entry) {
+            if (!is_array($entry) || !empty($entry['player'])) {
+                continue;
+            }
+            $role = strtolower((string) ($entry['role'] ?? ''));
+            if ($role !== '' && $role !== 'actor') {
+                continue;
+            }
+            $cid = (int) ($entry['character_id'] ?? 0);
+            $nm = trim((string) ($entry['name'] ?? ''));
+            if (!SentimentGate::isProtectedMinorName($nm) && ($cid > 0 || $nm !== '')) {
+                $this->arousalTracker->recordSceneReset($context, $cid, $nm, 15, $gamets, $nowUnix, floorOnly: false);
             }
         }
     }
 
     /**
-     * Processes npc.action / player.action payloads for consume_item and death/resurrection.
+     * Fires a rate-limited, short reaction turn on OStim position changes (skips mouth_busy actors).
+     *
+     * @param array<string, mixed> $event
+     */
+    private function maybeDispatchSceneChangeTurn(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        if (!$context->setting('enabled')) {
+            return;
+        }
+        try {
+            if (!(bool) $context->setting('enable_scene_change_turns')) {
+                return;
+            }
+        } catch (Throwable) {
+            return;
+        }
+        $cooldown = 25;
+        try {
+            $cooldown = max(5, min(180, (int) $context->setting('scene_change_turn_cooldown_seconds')));
+        } catch (Throwable) {
+            // default
+        }
+
+        $evPayload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $sid = trim((string) ($evPayload['scene_id'] ?? ''));
+        $sname = trim((string) ($evPayload['scene_name'] ?? $sid));
+        $tags = trim((string) ($evPayload['tags'] ?? ''));
+        $participants = is_array($evPayload['participants'] ?? null) ? $evPayload['participants'] : [];
+        $mouthBusy = array_map('strtolower', array_map('strval', is_array($evPayload['mouth_busy_names'] ?? null) ? $evPayload['mouth_busy_names'] : []));
+
+        $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $participants, $sname, $tags) : ['summary' => ''];
+        $sceneDesc = trim((string) ($desc['summary'] ?? '')) !== '' ? trim((string) $desc['summary']) : $sname;
+
+        foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
+            if ($cid <= 0) {
+                continue;
+            }
+            if ($nm !== '' && in_array(strtolower($nm), $mouthBusy, true)) {
+                continue;
+            }
+            if (!$this->sceneTracker->canTriggerSceneTurn($context, $cid, $cooldown, $nowUnix)) {
+                continue;
+            }
+            $profile = $this->profileStore->get($context, $cid);
+            $styleKey = $profile !== null ? (string) ($profile['speak_style'] ?? 'passionate') : 'passionate';
+            $styleRec = $this->styleStore->get($context, $styleKey);
+            $profanity = $profile !== null ? (string) ($profile['profanity_level'] ?? 'moderate') : 'moderate';
+            $parts = [
+                "The position just shifted to: {$sceneDesc}. React briefly in the moment (one short line, no narration).",
+            ];
+            if ($styleRec !== null && trim((string) ($styleRec['scene_prompt'] ?? '')) !== '') {
+                $parts[] = 'Voice: ' . trim((string) $styleRec['scene_prompt']);
+            }
+            $parts[] = "Profanity level: {$profanity}.";
+            try {
+                $context->game()->startTurn($cid, implode(' ', $parts), [
+                    'length' => GameService::SHORT,
+                    'max_words' => 24,
+                    'rechat' => false,
+                ]);
+                $this->sceneTracker->markSceneTurn($context, $cid, $nowUnix);
+                return; // One speaker per position change to avoid talking over each other.
+            } catch (Throwable) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Automatically triggers a short pillow-talk turn when an OStim scene ends.
+     *
+     * @param array<string, mixed> $event
+     * @param list<int> $skipCharacterIds
+     */
+    private function maybeDispatchPillowTalkTurn(
+        PluginContext $context,
+        array $event,
+        string $summary,
+        array $skipCharacterIds,
+        int $nowUnix = 0,
+    ): void {
+        if (!$context->setting('enabled')) {
+            return;
+        }
+        try {
+            if (!(bool) $context->setting('enable_pillow_talk_turns')) {
+                return;
+            }
+        } catch (Throwable) {
+            return;
+        }
+        $evPayload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $sceneLabel = trim((string) ($evPayload['scene_name'] ?? 'the intimate scene'));
+        $desc = $summary !== '' ? $summary : $sceneLabel;
+
+        foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
+            if ($cid <= 0 || in_array($cid, $skipCharacterIds, true)) {
+                continue;
+            }
+            $profile = $this->profileStore->get($context, $cid);
+            $styleKey = $profile !== null ? (string) ($profile['speak_style'] ?? 'passionate') : 'passionate';
+            $styleRec = $this->styleStore->get($context, $styleKey);
+            $parts = [
+                "You just finished being intimate ({$desc}). Share one natural, breathless pillow-talk line right after the scene ends.",
+            ];
+            if ($styleRec !== null && trim((string) ($styleRec['pillow_talk_prompt'] ?? '')) !== '') {
+                $parts[] = trim((string) $styleRec['pillow_talk_prompt']);
+            }
+            if ($profile !== null && trim((string) ($profile['afterglow_style'] ?? '')) !== '') {
+                $parts[] = trim((string) $profile['afterglow_style']);
+            }
+            try {
+                $context->game()->startTurn($cid, implode(' ', $parts), [
+                    'length' => GameService::SHORT,
+                    'max_words' => 28,
+                    'rechat' => false,
+                ]);
+                return; // One pillow-talk opener per ending thread.
+            } catch (Throwable) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     */
+    private function settleWorkersForSceneEnd(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
+            $this->workerLedger->settleSession($context, $cid, $nm, $nowUnix);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     * @return list<array{0: int, 1: string}>
+     */
+    private function nonPlayerEntries(array $event): array
+    {
+        $out = [];
+        $chars = is_array($event['characters_present'] ?? null)
+            ? $event['characters_present']
+            : (is_array($event['characters'] ?? null) ? $event['characters'] : []);
+        foreach ($chars as $entry) {
+            if (!is_array($entry) || !empty($entry['player'])) {
+                continue;
+            }
+            $cid = (int) ($entry['character_id'] ?? 0);
+            $nm = trim((string) ($entry['name'] ?? ''));
+            if (SentimentGate::isProtectedMinorName($nm) || ($cid <= 0 && $nm === '')) {
+                continue;
+            }
+            $out[] = [$cid, $nm];
+        }
+        return $out;
+    }
+
+    /**
+     * Processes npc.action / player.action payloads for items_transferred (gold + skooma),
+     * equipment_changed (nudity tracking), consume_item, and death/resurrection.
      *
      * @param array<string, mixed> $evPayload
      * @param array<int, mixed> $characters
@@ -1231,15 +1635,135 @@ final class SharmatOStimPlugin implements PluginInterface
         array $characters,
         int $gamets,
         int $nowUnix = 0,
+        string $playthroughId = '',
     ): void {
-        if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
-            return;
-        }
         $action = strtolower(trim((string) ($evPayload['action'] ?? '')));
         if ($action === '') {
             return;
         }
         $isPlayerEvent = $eventType === 'player.action';
+
+        // Physical equipment changes track NPC undressed state even when Skooma is disabled.
+        if ($action === 'equipment_changed' && !$isPlayerEvent) {
+            $items = is_array($evPayload['items'] ?? null) ? $evPayload['items'] : [];
+            $actor = null;
+            foreach ($characters as $entry) {
+                if (is_array($entry) && empty($entry['player'])) {
+                    $role = strtolower((string) ($entry['role'] ?? ''));
+                    if ($role === '' || $role === 'actor') {
+                        $actor = $entry;
+                        break;
+                    }
+                }
+            }
+            if ($actor !== null) {
+                $aCid = (int) ($actor['character_id'] ?? 0);
+                $aName = trim((string) ($actor['name'] ?? ''));
+                if (!SentimentGate::isProtectedMinorName($aName) && ($aCid > 0 || $aName !== '')) {
+                    foreach ($items as $item) {
+                        if (!is_array($item) || !array_key_exists('equipped', $item)) {
+                            continue;
+                        }
+                        $iName = strtolower((string) ($item['name'] ?? ''));
+                        if (preg_match('/armor|cuirass|robes|dress|tunic|clothes|garb|outfit|shirt/', $iName) === 1) {
+                            $this->arousalTracker->setUndressed($context, $aCid, $aName, !(bool) $item['equipped'], $nowUnix);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+
+        // PhysicalFact items_transferred: check gold for worker payments AND Skooma bottles.
+        if ($action === 'items_transferred') {
+            $direction = strtolower(trim((string) ($evPayload['direction'] ?? '')));
+            $items = is_array($evPayload['items'] ?? null) ? $evPayload['items'] : [];
+            if ($items === [] || ($direction !== 'give' && $direction !== 'take')) {
+                return;
+            }
+            $actor = null;
+            $target = null;
+            foreach ($characters as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $role = strtolower(trim((string) ($entry['role'] ?? '')));
+                if ($role === 'actor') {
+                    $actor = $entry;
+                } elseif ($role === 'target') {
+                    $target = $entry;
+                }
+            }
+            if ($actor === null || $target === null) {
+                return;
+            }
+            $receiver = null;
+            if ($direction === 'give' && !empty($actor['player']) && empty($target['player'])) {
+                $receiver = $target;
+            } elseif ($direction === 'take' && empty($actor['player']) && !empty($target['player'])) {
+                $receiver = $actor;
+            }
+            if ($receiver === null) {
+                return;
+            }
+            $rCid = (int) ($receiver['character_id'] ?? 0);
+            $rName = trim((string) ($receiver['name'] ?? ''));
+            if (SentimentGate::isProtectedMinorName($rName) || ($rCid <= 0 && $rName === '')) {
+                return;
+            }
+
+            // 1. Gold handover -> WorkerLedger
+            $profile = $rCid > 0 ? $this->profileStore->get($context, $rCid) : null;
+            if ($profile !== null && !empty($profile['is_worker'])) {
+                $goldTotal = 0;
+                foreach ($items as $item) {
+                    if (!is_array($item)) {
+                        continue;
+                    }
+                    $iName = is_string($item['name'] ?? null) ? $item['name'] : null;
+                    $formId = is_string($item['form_id'] ?? null) ? $item['form_id'] : null;
+                    if (WorkerLedger::isGoldItem($iName, $formId)) {
+                        $goldTotal += max(1, (int) ($item['count'] ?? 1));
+                    }
+                }
+                if ($goldTotal > 0) {
+                    $vec = $playthroughId !== '' && $rCid > 0
+                        ? $this->sentimentGate->vectorFor($playthroughId, $rCid, $gamets)
+                        : null;
+                    $discounts = true;
+                    $window = 900;
+                    try {
+                        $discounts = (bool) $context->setting('worker_affinity_discounts');
+                        $window = max(120, min(3600, (int) $context->setting('worker_paid_window_seconds')));
+                    } catch (Throwable) {
+                        // defaults
+                    }
+                    $this->workerLedger->recordGoldReceived($context, $rCid, $rName, $goldTotal, $profile, $vec, $discounts, $window, $gamets, $nowUnix);
+                }
+            }
+
+            // 2. Skooma bottle handover -> SkoomaTracker
+            if ((bool) $context->setting('skooma_enabled')) {
+                $customTerms = $this->skoomaPrompts->getMatchTerms($context);
+                foreach ($items as $item) {
+                    if (!is_array($item)) {
+                        continue;
+                    }
+                    $iName = is_string($item['name'] ?? null) ? $item['name'] : null;
+                    $formId = is_string($item['form_id'] ?? null) ? $item['form_id'] : null;
+                    $classified = SkoomaPromptStore::classifyItem($iName, $formId, 'Skyrim.esm', $customTerms);
+                    if ($classified !== null) {
+                        $this->skoomaTracker->recordBottleReceived($context, $rCid, $rName, $classified['label'], $gamets, $nowUnix);
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+
+        if (!$context->setting('skooma_enabled')) {
+            return;
+        }
 
         // Death / resurrection sobers the actor cleanly.
         if (in_array($action, ['died', 'resurrected', 'killed'], true)) {
@@ -1267,61 +1791,6 @@ final class SharmatOStimPlugin implements PluginInterface
                             $this->dispatchSkoomaFx($context, $cid, '', 0.0, true);
                         }
                     }
-                }
-            }
-            return;
-        }
-
-        // Formal Skooma bottle handover tracking (PhysicalFact items_transferred).
-        if ($action === 'items_transferred') {
-            $direction = strtolower(trim((string) ($evPayload['direction'] ?? '')));
-            $items = is_array($evPayload['items'] ?? null) ? $evPayload['items'] : [];
-            if ($items === [] || ($direction !== 'give' && $direction !== 'take')) {
-                return;
-            }
-            $actor = null;
-            $target = null;
-            foreach ($characters as $entry) {
-                if (!is_array($entry)) {
-                    continue;
-                }
-                $role = strtolower(trim((string) ($entry['role'] ?? '')));
-                if ($role === 'actor') {
-                    $actor = $entry;
-                } elseif ($role === 'target') {
-                    $target = $entry;
-                }
-            }
-            if ($actor === null || $target === null) {
-                return;
-            }
-            // Player gave to NPC (actor=player, target=NPC, direction=give)
-            // OR NPC took from player (actor=NPC, target=player, direction=take)
-            $receiver = null;
-            if ($direction === 'give' && !empty($actor['player']) && empty($target['player'])) {
-                $receiver = $target;
-            } elseif ($direction === 'take' && empty($actor['player']) && !empty($target['player'])) {
-                $receiver = $actor;
-            }
-            if ($receiver === null) {
-                return;
-            }
-            $rCid = (int) ($receiver['character_id'] ?? 0);
-            $rName = trim((string) ($receiver['name'] ?? ''));
-            if (SentimentGate::isProtectedMinorName($rName) || ($rCid <= 0 && $rName === '')) {
-                return;
-            }
-            $customTerms = $this->skoomaPrompts->getMatchTerms($context);
-            foreach ($items as $item) {
-                if (!is_array($item)) {
-                    continue;
-                }
-                $iName = is_string($item['name'] ?? null) ? $item['name'] : null;
-                $formId = is_string($item['form_id'] ?? null) ? $item['form_id'] : null;
-                $classified = SkoomaPromptStore::classifyItem($iName, $formId, 'Skyrim.esm', $customTerms);
-                if ($classified !== null) {
-                    $this->skoomaTracker->recordBottleReceived($context, $rCid, $rName, $classified['label'], $gamets, $nowUnix);
-                    break;
                 }
             }
             return;

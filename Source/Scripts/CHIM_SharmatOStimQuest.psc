@@ -196,7 +196,13 @@ Function RegisterAllEvents()
     RegisterForModEvent("FMR_MotherDeath", "OnFmrMotherDeath")
     RegisterForModEvent("FMR_BabyTragedy", "OnFmrBabyTragedy")
 
-    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode).")
+    ; Optional OCum Ascended integration (silent no-op if OCum is not installed)
+    UnregisterForModEvent("ocum_play_cum_shoot_effect")
+    UnregisterForModEvent("ocum_applied_cum")
+    RegisterForModEvent("ocum_play_cum_shoot_effect", "OnOCumShoot")
+    RegisterForModEvent("ocum_applied_cum", "OnOCumApplied")
+
+    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode + OCum).")
 EndFunction
 
 Function OnGameLoadedReset()
@@ -1647,4 +1653,95 @@ String Function ApplySkoomaFx(Actor akActor, String idleName, Float targetDelta,
     EndIf
 
     Return "fx:speed=+" + (clamped as Int)
+EndFunction
+
+; ============================================================
+; OPTIONAL OCUM ASCENDED EVENT HANDLERS (v0.8.0)
+; Never assigns or compares Actor[] with None (Caprica temp-pool safety).
+; ============================================================
+
+Function OnOCumShoot(String eventName, String strArg, Float numArg, Form sender)
+    Actor orgasmer = sender as Actor
+    If orgasmer == None
+        Return
+    EndIf
+
+    Actor partner = FindFirstOtherActorInSlot(FindThreadSlot(0), orgasmer)
+    EmitOCumEvent("shoot", orgasmer, partner, "", strArg, numArg)
+EndFunction
+
+Function OnOCumApplied(Form orgasmerForm, Form targetForm, Float amountMl, String area, String sceneId)
+    Actor orgasmer = orgasmerForm as Actor
+    Actor target = targetForm as Actor
+    If orgasmer == None && target == None
+        Return
+    EndIf
+    If orgasmer == None
+        orgasmer = target
+        target = None
+    EndIf
+
+    EmitOCumEvent("applied", orgasmer, target, area, sceneId, amountMl)
+EndFunction
+
+Actor Function FindFirstOtherActorInSlot(Int slot, Actor exclude)
+    If slot < 0 || slot >= 8
+        Return None
+    EndIf
+    Int base = slot * 5
+    Int i = 0
+    While i < 5
+        Actor candidate = _threadActors[base + i]
+        If candidate != None && candidate != exclude
+            Return candidate
+        EndIf
+        i += 1
+    EndWhile
+    Return None
+EndFunction
+
+Function EmitOCumEvent(String kind, Actor orgasmer, Actor target, String area, String sceneId, Float amountMl)
+    If orgasmer == None
+        Return
+    EndIf
+
+    String orgName = orgasmer.GetDisplayName()
+    String tgtName = ""
+    Actor[] evActors
+    String[] evRoles
+    If target != None && target != orgasmer
+        tgtName = target.GetDisplayName()
+        evActors = OActorUtil.ToArray(orgasmer, target)
+        evRoles = new String[2]
+        evRoles[0] = "actor"
+        evRoles[1] = "partner"
+    Else
+        evActors = OActorUtil.ToArray(orgasmer)
+        evRoles = new String[1]
+        evRoles[0] = "actor"
+    EndIf
+
+    If evActors.Length != evRoles.Length || evActors.Length < 1
+        Debug.Trace("[CHIM-SharmatOStim] Skipped ocum_event: actors=" + evActors.Length + " roles=" + evRoles.Length)
+        Return
+    EndIf
+
+    String eventText = orgName + " finished"
+    If area != ""
+        eventText += " (" + area + ")"
+    EndIf
+    If tgtName != ""
+        eventText += " with " + tgtName
+    EndIf
+    eventText += "."
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"kind\":\"" + EscapeJson(kind)
+    payloadJson += "\",\"area\":\"" + EscapeJson(area)
+    payloadJson += "\",\"scene_id\":\"" + EscapeJson(sceneId)
+    payloadJson += "\",\"amount_ml\":" + amountMl
+    payloadJson += ",\"orgasmer_name\":\"" + EscapeJson(orgName)
+    payloadJson += "\",\"target_name\":\"" + EscapeJson(tgtName) + "\"}"
+
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.ocum_event", evActors, evRoles, payloadJson)
 EndFunction

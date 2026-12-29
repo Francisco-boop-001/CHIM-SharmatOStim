@@ -92,7 +92,23 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
   </div>
 
   <div class="son-card" id="son-mem-card" style="display:none;">
-    <div class="son-mem" id="son-mem-strip"></div>
+    <div class="son-head" style="margin-bottom:0;">
+      <div class="son-mem" id="son-mem-strip"></div>
+      <div class="son-row">
+        <button type="button" class="son-btn" id="son-arousal-reset-btn">Reset Arousal</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="son-card" id="son-worker-ledger-card" style="display:none;border-color:#5a4d2c;background:#1f1c14;">
+    <div class="son-head" style="margin-bottom:0;">
+      <div class="son-mem" id="son-worker-ledger-strip"></div>
+      <div class="son-row">
+        <button type="button" class="son-btn" id="son-worker-pay-btn">Mark Paid</button>
+        <button type="button" class="son-btn" id="son-worker-waive-btn">Waive Fee</button>
+        <button type="button" class="son-btn" id="son-worker-reset-btn">Reset</button>
+      </div>
+    </div>
   </div>
 
   <div class="son-card">
@@ -332,11 +348,27 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       $('son-skooma-card').style.display = 'none';
     }
 
-    if (data.memory) {
+    const arousalVal = data.arousal ? Number(data.arousal.arousal || 0) : 0;
+    const isUndressed = data.arousal && data.arousal.is_undressed;
+    if (data.memory || data.arousal) {
       $('son-mem-card').style.display = 'block';
-      $('son-mem-strip').innerHTML = `<span>Scenes: <strong>${data.memory.scene_count || 0}</strong></span>`
-        + `<span>Climaxes: <strong>${data.memory.climax_count || 0}</strong></span>`
-        + `<span>Last scene: <strong>${data.memory.last_scene_name || '—'}</strong></span>`;
+      const mem = data.memory || {};
+      $('son-mem-strip').innerHTML = `<span>Scenes: <strong>${mem.scene_count || 0}</strong></span>`
+        + `<span>Climaxes: <strong>${mem.climax_count || 0}</strong></span>`
+        + `<span>Last scene: <strong>${mem.last_scene_name || '—'}</strong></span>`
+        + `<span>Arousal: <strong>${arousalVal}/100</strong>${isUndressed ? ' (undressed)' : ''}</span>`;
+    }
+    if (data.profile && data.profile.is_worker && data.worker_ledger) {
+      const wl = data.worker_ledger;
+      $('son-worker-ledger-card').style.display = 'block';
+      const stLabel = String(wl.status || 'unpaid').toUpperCase();
+      $('son-worker-ledger-strip').innerHTML = `<span>Service: <strong>${stLabel}</strong></span>`
+        + `<span>Rate: <strong>${wl.effective_price || 0}g</strong></span>`
+        + `<span>Paid: <strong>${wl.paid_gold || 0}g</strong></span>`
+        + `<span>Sessions: <strong>${wl.completed_sessions || 0}</strong></span>`
+        + `<span>Earned: <strong>${wl.total_earned_gold || 0}g</strong></span>`;
+    } else {
+      $('son-worker-ledger-card').style.display = 'none';
     }
   }
 
@@ -395,6 +427,27 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       setStatus('Cleared Skooma / substance state for this NPC.', 'ok');
     }
   });
+
+  $('son-arousal-reset-btn').addEventListener('click', async () => {
+    const res = await fetch(`${API}?action=arousal_action`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op: 'reset', character_id: CID }),
+    });
+    const data = await res.json();
+    if (data.ok) { setStatus('Arousal reset to 0.', 'ok'); load(); }
+  });
+
+  async function workerLedgerOp(op, okMsg) {
+    const res = await fetch(`${API}?action=worker_action`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ op, character_id: CID }),
+    });
+    const data = await res.json();
+    if (data.ok) { setStatus(okMsg, 'ok'); load(); }
+  }
+  $('son-worker-pay-btn').addEventListener('click', () => workerLedgerOp('pay_full', 'Marked session paid in full.'));
+  $('son-worker-waive-btn').addEventListener('click', () => workerLedgerOp('waive', 'Fee waived for this session.'));
+  $('son-worker-reset-btn').addEventListener('click', () => workerLedgerOp('reset', 'Worker ledger reset to unpaid.'));
 
   async function loadGenModelChoices() {
     if (!SETTINGS_API) return;

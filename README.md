@@ -6,7 +6,22 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.7.3 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.7.3).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.7.3/Chim4SharmatOStim-v0.7.3.zip). Static checks, Caprica bytecode verification, and **288 unit tests** pass; live Skyrim verification of `v0.7.3` is still ahead.
+**Release: [v0.8.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.8.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.8.0/Chim4SharmatOStim-v0.8.0.zip). Static checks, Caprica bytecode verification, and **324 unit tests** pass; live Skyrim verification of `v0.8.0` is still ahead.
+
+## What is new in v0.8.0
+
+- **Proactive Scene Beats, Auto Pillow Talk & Optional OCum Integration:**
+  - Fires rate-limited, short reaction turns on OStim `scene_changed` (using the scene DB summary, speak style, and profanity level; skips `mouth_busy` actors).
+  - Fires automatic pillow-talk turns on `scene_ended` (uses speak style `pillow_talk_prompt` + personal `afterglow_style`; skipped if a Skooma `owed` demand bark already fired for that NPC).
+  - Updated `CHIM_SharmatOStimQuest.psc` adds optional `ocum_play_cum_shoot_effect` and `ocum_applied_cum` listeners emitting `plugin.sharmat-ostim.ocum_event` (silent no-op if OCum isn't installed).
+- **Session Warm-Up Arousal Curve (`ArousalTracker`), Courtship Nudges & Real Witness Privacy Enforcement:**
+  - Rolling per-NPC arousal (`0..100`) warms up through fond conversation, hugs, kisses, massages, undressing, nudity exposure, and active scenes; decays gently by game hours (with save-rollback protection); drops on refusal; cools down after climax. Never bypasses protected minors, hard limits, asexual orientation, or negative-sentiment ceilings.
+  - Dedicated courtship/initiative nudge encourages attracted NPCs to flirt or take the initiative instead of always waiting to be asked.
+  - Real nearby-bystander checks enforce `discreet` (blocked with 1+ witnesses), `opportunistic` (blocked with 3+), and `exhibitionist` (never blocked) for sexual acts and `RemoveClothes`, skipping dead actors, creatures, and distant NPCs.
+- **Formal Paid-Worker Gold Ledger (`WorkerLedger`), `GiveFreeService`, `QuitProstitution` & Native Nudity Awareness:**
+  - Tracks gold `items_transferred` (`0000000F`) receipts with dedup across `game.event.received`/`recorded`, partial payments, affinity discounts (`-10%` / `-20%` / `-50%`), unpaid refusal gates, session settlement on `scene_ended`, and a live **Service Ledger** strip inside each worker NPC's **Intimacy** tab.
+  - Adds two new server-only actions: **`GiveFreeService`** (waive fee out of fondness) and **`QuitProstitution`** (leave paid work behind when love and trust are high).
+  - Reads CHIM 4's native player `naked` flag and `equipment_changed` events so NPCs react naturally when you or they are undressed outside a scene.
 
 ## What is new in v0.7.3
 
@@ -68,7 +83,7 @@ Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin 
 - **Per-NPC Intimacy Profiles (native `Intimacy` NPC Editor tab + `NPC Profiles` tab):** Two-tier sentiment-gated Normal/Secret Kinks, enforceable Hard Limits, lifestyle/role toggles (`Bold`, `Adult Worker`, `Bound Dynamic`), global quick-add tag banks, on-demand/batch/deferred LLM auto-generation, lived intimacy memory, and post-scene **Afterglow**.
 - **Uploadable OStim scene database (`OStim Scenes` tab, `migrations/0001_create_scenes.sql`):** Chunked browser upload for whole OStim `scenes` folders, bundles, raw OStim JSON, prose maps, CSV, or ZIP. Existing rows survive upgrades untouched.
 - **Fertility Mode Reloaded + FMR NG bridge (`Fertility & Pregnancy` tab):** All 15 FMR/FMR NG ModEvents, save-persistent tracking, optional `FMRNG_Lineage.json` reader, and 17 editable prompt templates.
-- **16 actions & 10 context event types:** `StartSex`, `StartThreesome`, `StartBlowJob`, `StartAnalSex`, `StartHandjob`, `StartTitfuck`, `StartMassage`, `Kiss`, `Hug`, `HoldHands`, `RemoveClothes`, `PutOnClothes`, `ShiftPosition`, `AdjustPace`, `StopScene`, `RefuseSex`.
+- **19 actions (18 offered + internal `SkoomaFx`) & 11 context event types:** `StartSex`, `StartThreesome`, `StartBlowJob`, `StartAnalSex`, `StartHandjob`, `StartTitfuck`, `StartMassage`, `Kiss`, `Hug`, `HoldHands`, `RemoveClothes`, `PutOnClothes`, `ShiftPosition`, `AdjustPace`, `StopScene`, `RefuseSex`, `GiveFreeService`, `QuitProstitution`, and internal `SkoomaFx`.
 
 ## Install / upgrade
 

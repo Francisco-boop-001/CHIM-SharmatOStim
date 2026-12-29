@@ -6,6 +6,7 @@
  */
 declare(strict_types=1);
 
+use SharmatOStim\ArousalTracker;
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityPromptStore;
 use SharmatOStim\FertilityTracker;
@@ -17,6 +18,7 @@ use SharmatOStim\SceneImportParser;
 use SharmatOStim\SkoomaPromptStore;
 use SharmatOStim\SkoomaTracker;
 use SharmatOStim\SpeakStyleStore;
+use SharmatOStim\WorkerLedger;
 
 $catalog = new SceneCatalog();
 $fertilityTracker = new FertilityTracker();
@@ -28,6 +30,8 @@ $styleStore = new SpeakStyleStore();
 $profileGenerator = new IntimacyProfileGenerator($profileStore, null, $styleStore);
 $skoomaTracker = new SkoomaTracker();
 $skoomaPrompts = new SkoomaPromptStore();
+$arousalTracker = new ArousalTracker();
+$workerLedger = new WorkerLedger();
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
 $method = strtoupper($web->method());
 
@@ -132,14 +136,19 @@ try {
         }
         $npc = $context->core()->npcs()->get($cid);
         $name = is_array($npc) ? (string) ($npc['name'] ?? '') : '';
+        $profile = $profileStore->get($context, $cid);
+        $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
+        $window = max(120, min(3600, (int) $context->setting('worker_paid_window_seconds')));
         $sendJson(200, [
             'ok' => true,
             'character_id' => $cid,
             'npc' => $npc,
-            'profile' => $profileStore->get($context, $cid),
+            'profile' => $profile,
             'defaults' => IntimacyProfileStore::defaults(),
             'memory' => $intimacyMemory->findForActor($context, $cid, $name),
             'skooma' => $skoomaTracker->getActorState($context, $cid, $name),
+            'arousal' => $arousalTracker->getState($context, $cid, $name, 0, $decay),
+            'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile ?? [], null, false, $window),
             'tag_banks' => $profileStore->getTagBanks($context),
             'speak_styles' => array_values($styleStore->all($context)),
             'enums' => [
@@ -592,6 +601,44 @@ try {
             $tryFx($cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), $stage === 0);
         }
         $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
+        return;
+    }
+
+    if ($action === 'arousal_action') {
+        $body = json_decode($web->body(), true) ?: [];
+        $cid = (int) ($body['character_id'] ?? 0);
+        $name = trim((string) ($body['name'] ?? ''));
+        $op = strtolower(trim((string) ($body['op'] ?? 'reset')));
+        if ($cid <= 0 && $name === '') {
+            $sendJson(400, ['ok' => false, 'error' => 'Missing character_id or name.']);
+            return;
+        }
+        $level = $op === 'reset' ? 0 : (int) ($body['level'] ?? 0);
+        $state = $arousalTracker->setLevel($context, $cid, $name, $level);
+        $sendJson(200, ['ok' => true, 'arousal' => $state]);
+        return;
+    }
+
+    if ($action === 'worker_action') {
+        $body = json_decode($web->body(), true) ?: [];
+        $cid = (int) ($body['character_id'] ?? 0);
+        $name = trim((string) ($body['name'] ?? ''));
+        $op = strtolower(trim((string) ($body['op'] ?? 'reset')));
+        if ($cid <= 0 && $name === '') {
+            $sendJson(400, ['ok' => false, 'error' => 'Missing character_id or name.']);
+            return;
+        }
+        $profile = $cid > 0 ? ($profileStore->get($context, $cid) ?? []) : [];
+        $window = max(120, min(3600, (int) $context->setting('worker_paid_window_seconds')));
+        if ($op === 'waive') {
+            $workerLedger->grantWaiver($context, $cid, $name, $window);
+        } elseif ($op === 'pay_full') {
+            $price = max(1, (int) ($profile['worker_price_gold'] ?? 150));
+            $workerLedger->recordGoldReceived($context, $cid, $name, $price, $profile, null, false, $window);
+        } else {
+            $workerLedger->resetActor($context, $cid, $name);
+        }
+        $sendJson(200, ['ok' => true, 'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile, null, false, $window)]);
         return;
     }
 

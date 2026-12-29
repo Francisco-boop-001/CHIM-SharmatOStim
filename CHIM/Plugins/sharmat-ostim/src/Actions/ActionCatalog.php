@@ -9,11 +9,13 @@ namespace SharmatOStim\Actions;
 
 use Chim\Managers\PluginManager\Api\ActionArgument;
 use Chim\Managers\PluginManager\Api\PluginContext;
+use SharmatOStim\ArousalTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
+use SharmatOStim\WorkerLedger;
 
 final class ActionCatalog
 {
@@ -32,6 +34,8 @@ final class ActionCatalog
         'RemoveClothes',
         'PutOnClothes',
         'RefuseSex',
+        'GiveFreeService',
+        'QuitProstitution',
     ];
 
     /** @var list<string> Actions hidden when the NPC is NOT in an active OStim scene. */
@@ -53,6 +57,8 @@ final class ActionCatalog
         ?IntimacyProfileStore $profileStore = null,
         ?IntimacyMemory $intimacyMemory = null,
         ?SkoomaTracker $skoomaTracker = null,
+        ?ArousalTracker $arousalTracker = null,
+        ?WorkerLedger $workerLedger = null,
     ): array {
         $optTarget = ActionArgument::string('target', false, 'Name of the partner to interact with (defaults to the player).');
         $reqTarget = ActionArgument::string('target', true, 'Name of the first partner (or player).');
@@ -209,6 +215,27 @@ final class ActionCatalog
                 [$optReason],
                 isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'GiveFreeService', 'waive_fee',
+                'Waive your usual fee once out of genuine fondness or affection so you can be intimate without charging gold.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'QuitProstitution', 'quit_worker',
+                'Leave paid work behind for good because you truly love and trust the player.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -218,7 +245,7 @@ final class ActionCatalog
                 [$optIdle, $optSpeedDelta, $optReset],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: false, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
-                isInternalOnly: true,
+                isInternalOnly: true, arousalTracker: $arousalTracker, workerLedger: $workerLedger,
             ),
         ];
     }

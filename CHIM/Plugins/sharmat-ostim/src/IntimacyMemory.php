@@ -126,6 +126,37 @@ final class IntimacyMemory
     }
 
     /**
+     * Records an optional OCum Ascended fluid/finish event on affected actor memories.
+     *
+     * @param array<string, mixed> $event
+     */
+    public function recordOCum(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $area = trim((string) ($payload['area'] ?? ''));
+        $orgName = trim((string) ($payload['orgasmer_name'] ?? ''));
+        $actors = self::extractActors($event, $payload);
+        if ($actors === [] && $orgName !== '') {
+            $actors = [[0, $orgName]];
+        }
+        $all = $this->readAll($context);
+        foreach ($actors as [$cid, $name]) {
+            $key = strtolower($name);
+            $rec = $all[$key] ?? self::blank($cid, $name);
+            if ($cid > 0) {
+                $rec['character_id'] = $cid;
+            }
+            $rec['name'] = $name;
+            $rec['last_ocum_at'] = $now;
+            $rec['last_ocum_area'] = $area;
+            $rec['last_ocum_actor'] = $orgName;
+            $all[$key] = $rec;
+        }
+        $this->writeAll($context, $all);
+    }
+
+    /**
      * @param array<string, mixed> $event
      */
     public function recordSceneEnded(PluginContext $context, array $event, string $summary = '', int $nowUnix = 0): void
@@ -254,6 +285,9 @@ final class IntimacyMemory
             'last_scene_tags' => '',
             'climax_count' => 0,
             'last_climax_at' => 0,
+            'last_ocum_at' => 0,
+            'last_ocum_area' => '',
+            'last_ocum_actor' => '',
             'act_counts' => [],
             'last_refusal_at' => 0,
             'last_refusal_reason' => '',

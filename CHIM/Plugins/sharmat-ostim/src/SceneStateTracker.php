@@ -17,12 +17,16 @@ final class SceneStateTracker
 {
     public const ACTIVE_SCENES_KEY = 'active_scenes';
     public const ORGASM_TIMESTAMPS_KEY = 'orgasm_turn_timestamps';
+    public const SCENE_TURN_TIMESTAMPS_KEY = 'scene_turn_timestamps';
 
     /** @var array<string, array<string, mixed>> Fallback in-memory mirror when no save is loaded in tests. */
     private array $memoryScenes = [];
 
     /** @var array<string, int> Fallback in-memory orgasm timestamps when no save is loaded in tests. */
     private array $memoryOrgasmTimes = [];
+
+    /** @var array<string, int> Fallback in-memory scene-change turn timestamps when no save is loaded in tests. */
+    private array $memorySceneTurnTimes = [];
 
     /**
      * Records or refreshes an active OStim thread when scene_started arrives.
@@ -117,18 +121,66 @@ final class SceneStateTracker
     }
 
     /**
-     * Clears all tracked active scenes and orgasm cooldowns (save.loaded / playthrough.started).
+     * Clears all tracked active scenes and orgasm/scene-turn cooldowns (save.loaded / playthrough.started).
      */
     public function clearAll(PluginContext $context): void
     {
         $this->memoryScenes = [];
         $this->memoryOrgasmTimes = [];
+        $this->memorySceneTurnTimes = [];
         try {
             $context->saveStore()->set(self::ACTIVE_SCENES_KEY, []);
             $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, []);
+            $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, []);
         } catch (Throwable) {
             // No active save yet.
         }
+    }
+
+    /**
+     * Attaches the latest OCum event to the matching active thread (defaults to thread 0).
+     *
+     * @param array<string, mixed> $event
+     */
+    public function recordOCum(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
+        $scenes = $this->readScenes($context);
+        if (!isset($scenes[$threadKey]) || !is_array($scenes[$threadKey])) {
+            return;
+        }
+        $scenes[$threadKey]['last_ocum'] = [
+            'kind' => self::cleanString($payload['kind'] ?? 'applied', 24),
+            'area' => self::cleanString($payload['area'] ?? '', 48),
+            'orgasmer_name' => self::cleanString($payload['orgasmer_name'] ?? '', 80),
+            'target_name' => self::cleanString($payload['target_name'] ?? '', 80),
+            'amount_ml' => isset($payload['amount_ml']) && is_numeric($payload['amount_ml']) ? (float) $payload['amount_ml'] : 0.0,
+            'at' => $nowUnix > 0 ? $nowUnix : time(),
+        ];
+        $this->writeScenes($context, $scenes);
+    }
+
+    /**
+     * Returns true when a proactive scene_changed reaction turn is off cooldown for the given thread/actor.
+     */
+    public function canTriggerSceneTurn(PluginContext $context, int $characterId, int $cooldownSeconds, int $nowUnix = 0): bool
+    {
+        if ($cooldownSeconds <= 0) {
+            return true;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->readSceneTurnTimes($context);
+        $last = $times[(string) $characterId] ?? 0;
+        return ($now - $last) >= $cooldownSeconds;
+    }
+
+    public function markSceneTurn(PluginContext $context, int $characterId, int $nowUnix = 0): void
+    {
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->readSceneTurnTimes($context);
+        $times[(string) $characterId] = $now;
+        $this->writeSceneTurnTimes($context, $times);
     }
 
     /**
@@ -353,6 +405,41 @@ final class SceneStateTracker
         $this->memoryOrgasmTimes = $times;
         try {
             $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, $times);
+        } catch (Throwable) {
+            // No active save yet.
+        }
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function readSceneTurnTimes(PluginContext $context): array
+    {
+        try {
+            $value = $context->saveStore()->get(self::SCENE_TURN_TIMESTAMPS_KEY, []);
+            if (!is_array($value)) {
+                return [];
+            }
+            $out = [];
+            foreach ($value as $k => $v) {
+                if (is_numeric($v)) {
+                    $out[(string) $k] = (int) $v;
+                }
+            }
+            return $out;
+        } catch (Throwable) {
+            return $this->memorySceneTurnTimes;
+        }
+    }
+
+    /**
+     * @param array<string, int> $times
+     */
+    private function writeSceneTurnTimes(PluginContext $context, array $times): void
+    {
+        $this->memorySceneTurnTimes = $times;
+        try {
+            $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // No active save yet.
         }
