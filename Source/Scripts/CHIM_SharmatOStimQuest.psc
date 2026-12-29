@@ -27,6 +27,10 @@ Int[] _fertCacheBuckets
 Actor[] _fertTurnActors
 Float[] _fertTurnLastTimes
 
+; --- Skooma physical SpeedMult boost tracking (8 actors) ---
+Actor[] _skoomaSpeedActors
+Float[] _skoomaSpeedDeltas
+
 ; --- Pending confirmation queue (4 slots) ---
 Bool[] _confirmActive
 String[] _confirmTokens
@@ -117,6 +121,17 @@ Function EnsureArrays()
         While ft < 8
             _fertTurnLastTimes[ft] = 0.0
             ft += 1
+        EndWhile
+    EndIf
+
+    ; Safe mid-save upgrade guard for v0.6.0 Skooma SpeedMult tracking arrays.
+    If _skoomaSpeedActors.Length != 8 || _skoomaSpeedDeltas.Length != 8
+        _skoomaSpeedActors = new Actor[8]
+        _skoomaSpeedDeltas = new Float[8]
+        Int sk = 0
+        While sk < 8
+            _skoomaSpeedDeltas[sk] = 0.0
+            sk += 1
         EndWhile
     EndIf
 EndFunction
@@ -213,6 +228,22 @@ Function OnGameLoadedReset()
         _orgasmLastTimes[i] = 0.0
         _fertTurnActors[i] = None
         _fertTurnLastTimes[i] = 0.0
+        i += 1
+    EndWhile
+
+    i = 0
+    While i < 8
+        Actor skActor = _skoomaSpeedActors[i]
+        If skActor != None
+            Float skDelta = _skoomaSpeedDeltas[i]
+            If skDelta != 0.0
+                skActor.ModActorValue("SpeedMult", -skDelta)
+                skActor.DamageActorValue("CarryWeight", 0.01)
+                skActor.RestoreActorValue("CarryWeight", 0.01)
+            EndIf
+            _skoomaSpeedActors[i] = None
+        EndIf
+        _skoomaSpeedDeltas[i] = 0.0
         i += 1
     EndWhile
 
@@ -1533,4 +1564,77 @@ Function MarkFertilityTurn(Actor akActor)
         _fertTurnActors[0] = akActor
         _fertTurnLastTimes[0] = now
     EndIf
+EndFunction
+
+; ============================================================
+; SKOOMA IN-WORLD PHYSICAL EFFECTS (v0.6.0)
+; Tracks SpeedMult deltas per actor so sober/detox/save-load restores cleanly.
+; ============================================================
+
+String Function ApplySkoomaFx(Actor akActor, String idleName, Float targetDelta, Bool doReset)
+    EnsureArrays()
+    If akActor == None || akActor.IsDead()
+        Return "skipped:dead_or_missing"
+    EndIf
+
+    Float clamped = targetDelta
+    If doReset || clamped < 0.0
+        clamped = 0.0
+    ElseIf clamped > 35.0
+        clamped = 35.0
+    EndIf
+
+    Int slot = -1
+    Int emptySlot = -1
+    Int i = 0
+    While i < 8
+        If _skoomaSpeedActors[i] == akActor
+            slot = i
+        ElseIf emptySlot < 0 && _skoomaSpeedActors[i] == None
+            emptySlot = i
+        EndIf
+        i += 1
+    EndWhile
+
+    If slot < 0 && clamped > 0.0
+        If emptySlot >= 0
+            slot = emptySlot
+        Else
+            slot = 0
+            Actor evicted = _skoomaSpeedActors[0]
+            Float evictedDelta = _skoomaSpeedDeltas[0]
+            If evicted != None && evictedDelta != 0.0
+                evicted.ModActorValue("SpeedMult", -evictedDelta)
+                evicted.DamageActorValue("CarryWeight", 0.01)
+                evicted.RestoreActorValue("CarryWeight", 0.01)
+            EndIf
+        EndIf
+        _skoomaSpeedActors[slot] = akActor
+        _skoomaSpeedDeltas[slot] = 0.0
+    EndIf
+
+    If slot >= 0
+        Float oldDelta = _skoomaSpeedDeltas[slot]
+        Float diff = clamped - oldDelta
+        If diff != 0.0
+            akActor.ModActorValue("SpeedMult", diff)
+            akActor.DamageActorValue("CarryWeight", 0.01)
+            akActor.RestoreActorValue("CarryWeight", 0.01)
+        EndIf
+        _skoomaSpeedDeltas[slot] = clamped
+        If clamped == 0.0
+            _skoomaSpeedActors[slot] = None
+        EndIf
+    EndIf
+
+    If doReset
+        Return "fx:reset"
+    EndIf
+
+    If idleName != "" && OActor.GetThreadID(akActor) < 0 && !akActor.IsInCombat() && !CHIM_API.IsAnimationBusy(akActor)
+        Debug.SendAnimationEvent(akActor, idleName)
+        Return "fx:idle=" + idleName + ",speed=+" + (clamped as Int)
+    EndIf
+
+    Return "fx:speed=+" + (clamped as Int)
 EndFunction

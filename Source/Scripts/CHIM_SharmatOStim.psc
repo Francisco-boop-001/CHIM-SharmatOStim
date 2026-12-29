@@ -32,6 +32,20 @@ Function OnChimAction(String requestId, String asAction, Actor akActor, ObjectRe
 
     CHIM_SharmatOStimQuest q = Quest.GetQuest("CHIM_SharmatOStimQuest") as CHIM_SharmatOStimQuest
 
+    ; --- SkoomaFx (internal background physical effects, v0.6.0) ---
+    If asAction == "SkoomaFx"
+        If q == None
+            CHIM_API.CompleteRequest(requestId, "failed", "bridge quest unavailable")
+            Return
+        EndIf
+        String skIdle = CHIM_API.GetArgString(argsJson, "idle")
+        Float skSpeedDelta = CHIM_API.GetArgFloat(argsJson, "speed_delta", 0.0)
+        Bool skReset = CHIM_API.GetArgBool(argsJson, "reset", False)
+        String skRes = q.ApplySkoomaFx(akActor, skIdle, skSpeedDelta, skReset)
+        CHIM_API.CompleteRequest(requestId, "succeeded", skRes)
+        Return
+    EndIf
+
     ; --- StopScene ---
     If asAction == "StopScene"
         Int activeTid = OActor.GetThreadID(akActor)

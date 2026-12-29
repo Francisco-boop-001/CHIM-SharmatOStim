@@ -160,6 +160,33 @@ final class SkoomaTracker
             default => 'sober',
         };
 
+        $bargain = is_array($record['bargain'] ?? null) ? $record['bargain'] : [];
+        $bStatus = (string) ($bargain['status'] ?? 'none');
+        $bItem = (string) ($bargain['item_label'] ?? 'skooma');
+        $bGamets = (int) ($bargain['at_gamets'] ?? 0);
+        $bUnix = (int) ($bargain['at_unix'] ?? 0);
+        $bTurns = (int) ($bargain['turns_unpaid'] ?? 0);
+        $bStiffCount = (int) ($bargain['stiffed_count'] ?? 0);
+
+        $bElapsedHours = 0.0;
+        if ($nowGamets > 0 && $bGamets > 0) {
+            $bElapsedHours = $nowGamets >= $bGamets ? ($nowGamets - $bGamets) / self::GAMETS_PER_HOUR : 0.0;
+        } elseif ($bUnix > 0 && $nowU > $bUnix) {
+            $bElapsedHours = ($nowU - $bUnix) / 3600.0;
+        }
+        $bElapsedSecs = ($bUnix > 0 && $nowU > $bUnix) ? ($nowU - $bUnix) : 0;
+
+        if ($bStatus === 'owed' && ($bElapsedHours >= 2.0 || $bElapsedSecs >= 600 || $bTurns >= 2)) {
+            $bStatus = 'stiffed';
+            $bStiffCount = max(1, $bStiffCount);
+        } elseif ($bStatus === 'stiffed' && ($bElapsedHours >= 24.0 || $bElapsedSecs >= 14400)) {
+            $bStatus = 'none';
+        } elseif ($bStatus === 'paid_upfront' && $bElapsedHours >= 6.0) {
+            $bStatus = 'none';
+        } elseif ($bStatus === 'settled' && $bElapsedHours >= 2.0) {
+            $bStatus = 'none';
+        }
+
         return [
             'actor_key' => (string) ($record['actor_key'] ?? ''),
             'character_id' => (int) ($record['character_id'] ?? 0),
@@ -173,6 +200,11 @@ final class SkoomaTracker
             'substance' => $substance,
             'substance_label' => $substanceLabel,
             'sap_haze' => $sapHaze,
+            'bargain_status' => $bStatus,
+            'bargain_item' => $bItem,
+            'stiffed_count' => $bStiffCount,
+            'bargain_blocked' => $bStatus === 'stiffed',
+            'had_speed_boost' => (bool) ($record['had_speed_boost'] ?? false),
         ];
     }
 
@@ -303,6 +335,17 @@ final class SkoomaTracker
         $existing['last_dose_kind'] = $classified['kind'];
         $existing['dose_history_gamets'] = array_slice($doseHistGamets, -20);
         $existing['dose_history_unix'] = array_slice($doseHistUnix, -20);
+        $existing['had_speed_boost'] = $newStage === 2 ? true : (bool) ($existing['had_speed_boost'] ?? false);
+
+        $curBargain = is_array($existing['bargain'] ?? null) ? $existing['bargain'] : [];
+        if (in_array((string) ($curBargain['status'] ?? ''), ['owed', 'in_scene_owed', 'paid_upfront'], true)) {
+            $curBargain['status'] = 'settled';
+            $curBargain['item_label'] = $classified['label'];
+            $curBargain['at_gamets'] = $effectiveGamets;
+            $curBargain['at_unix'] = $nowU;
+            $curBargain['turns_unpaid'] = 0;
+            $existing['bargain'] = $curBargain;
+        }
 
         $actors[$key] = $existing;
         $context->saveStore()->set(self::STORE_KEY, $actors);
@@ -374,6 +417,7 @@ final class SkoomaTracker
         $existing['last_dose_kind'] = (string) ($existing['last_dose_kind'] ?? '');
         $existing['dose_history_gamets'] = is_array($existing['dose_history_gamets'] ?? null) ? $existing['dose_history_gamets'] : [];
         $existing['dose_history_unix'] = is_array($existing['dose_history_unix'] ?? null) ? $existing['dose_history_unix'] : [];
+        $existing['had_speed_boost'] = $stage === 2 ? true : (bool) ($existing['had_speed_boost'] ?? false);
 
         $actors[$key] = $existing;
         $context->saveStore()->set(self::STORE_KEY, $actors);
@@ -528,6 +572,299 @@ final class SkoomaTracker
             ],
             default => null,
         };
+    }
+
+    /**
+     * Records a Skooma / Redwater / Moon Sugar handover to an NPC (paid_upfront or settled).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function recordBottleReceived(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        string $itemLabel,
+        int $gamets = 0,
+        int $nowUnix = 0,
+    ): ?array {
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
+        if (!isset($actors[$key]) || !is_array($actors[$key])) {
+            return null;
+        }
+        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $resolved = self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
+        $curBargain = (string) $resolved['bargain_status'];
+
+        if ((int) $resolved['stage'] < 3 && !in_array($curBargain, ['owed', 'in_scene_owed', 'stiffed'], true)) {
+            return null;
+        }
+
+        $newStatus = in_array($curBargain, ['owed', 'in_scene_owed', 'stiffed'], true) ? 'settled' : 'paid_upfront';
+        $prevStiff = (int) ($resolved['stiffed_count'] ?? 0);
+        $actors[$key]['bargain'] = [
+            'status' => $newStatus,
+            'item_label' => $itemLabel !== '' ? $itemLabel : 'skooma',
+            'at_gamets' => $effectiveGamets,
+            'at_unix' => $nowU,
+            'turns_unpaid' => 0,
+            'stiffed_count' => $prevStiff,
+        ];
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+
+        return self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
+    }
+
+    /**
+     * Transitions an L3 bargaining NPC into in_scene_owed (or settled if already paid_upfront).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function recordBargainSceneStarted(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        int $gamets = 0,
+        int $nowUnix = 0,
+    ): ?array {
+        if (!(bool) $context->setting('skooma_addiction_bargain')) {
+            return null;
+        }
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
+        if (!isset($actors[$key]) || !is_array($actors[$key])) {
+            return null;
+        }
+        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $resolved = self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
+        if ((int) $resolved['stage'] < 3) {
+            return null;
+        }
+        $curBargain = (string) $resolved['bargain_status'];
+        if ($curBargain === 'stiffed') {
+            return null;
+        }
+
+        $newStatus = $curBargain === 'paid_upfront' ? 'settled' : 'in_scene_owed';
+        $actors[$key]['bargain'] = [
+            'status' => $newStatus,
+            'item_label' => (string) ($resolved['bargain_item'] ?: 'skooma'),
+            'at_gamets' => $effectiveGamets,
+            'at_unix' => $nowU,
+            'turns_unpaid' => 0,
+            'stiffed_count' => (int) ($resolved['stiffed_count'] ?? 0),
+        ];
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+
+        return self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
+    }
+
+    /**
+     * When a scene ends while in_scene_owed, transitions to owed so the NPC demands payment now.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function recordBargainSceneEnded(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        int $gamets = 0,
+        int $nowUnix = 0,
+    ): ?array {
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
+        if (!isset($actors[$key]) || !is_array($actors[$key])) {
+            return null;
+        }
+        $cur = is_array($actors[$key]['bargain'] ?? null) ? $actors[$key]['bargain'] : [];
+        if (($cur['status'] ?? '') !== 'in_scene_owed') {
+            return null;
+        }
+        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $actors[$key]['bargain'] = [
+            'status' => 'owed',
+            'item_label' => (string) ($cur['item_label'] ?? 'skooma'),
+            'at_gamets' => $effectiveGamets,
+            'at_unix' => $nowU,
+            'turns_unpaid' => 0,
+            'stiffed_count' => (int) ($cur['stiffed_count'] ?? 0),
+        ];
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+
+        return self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
+    }
+
+    /**
+     * Counts an unpaid dialogue turn after an owed scene; flips to stiffed at 2 turns.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function recordBargainTurnTick(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        int $gamets = 0,
+        int $nowUnix = 0,
+    ): ?array {
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
+        if (!isset($actors[$key]) || !is_array($actors[$key])) {
+            return null;
+        }
+        $cur = is_array($actors[$key]['bargain'] ?? null) ? $actors[$key]['bargain'] : [];
+        if (($cur['status'] ?? '') !== 'owed') {
+            return null;
+        }
+        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $turns = ((int) ($cur['turns_unpaid'] ?? 0)) + 1;
+        $justStiffed = false;
+        if ($turns >= 2) {
+            $cur['status'] = 'stiffed';
+            $cur['stiffed_count'] = ((int) ($cur['stiffed_count'] ?? 0)) + 1;
+            $cur['at_gamets'] = $effectiveGamets;
+            $cur['at_unix'] = $nowU;
+            $justStiffed = true;
+        }
+        $cur['turns_unpaid'] = $turns;
+        $actors[$key]['bargain'] = $cur;
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+
+        $state = self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
+        $state['just_stiffed'] = $justStiffed;
+        return $state;
+    }
+
+    /**
+     * Manual helper for Web UI testing of the stiffed betrayal state.
+     *
+     * @return array<string, mixed>
+     */
+    public function markStiffedManual(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        int $nowUnix = 0,
+    ): array {
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $gamets = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
+        if (!isset($actors[$key]) || !is_array($actors[$key])) {
+            $this->setManualStage($context, $characterId, $name, false, 3, 'skooma', $nowU);
+            $actors = $this->loadAllRaw($context);
+        }
+        $prev = is_array($actors[$key]['bargain'] ?? null) ? $actors[$key]['bargain'] : [];
+        $actors[$key]['bargain'] = [
+            'status' => 'stiffed',
+            'item_label' => 'skooma',
+            'at_gamets' => $gamets,
+            'at_unix' => $nowU,
+            'turns_unpaid' => 2,
+            'stiffed_count' => ((int) ($prev['stiffed_count'] ?? 0)) + 1,
+        ];
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+
+        return self::resolveState($actors[$key], $gamets, $cfg, $nowU);
+    }
+
+    public function markSpeedBoostCleared(PluginContext $context, int $characterId, string $name = ''): void
+    {
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
+        if (isset($actors[$key]) && is_array($actors[$key]) && !empty($actors[$key]['had_speed_boost'])) {
+            $actors[$key]['had_speed_boost'] = false;
+            $context->saveStore()->set(self::STORE_KEY, $actors);
+        }
+    }
+
+    public function canTriggerBark(PluginContext $context, int $characterId, int $cooldownSeconds, int $nowUnix = 0): bool
+    {
+        if ($characterId <= 0 || $cooldownSeconds <= 0) {
+            return $characterId > 0;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $actors = $this->loadAllRaw($context);
+        $last = (int) ($actors['cid:' . $characterId]['last_bark_unix'] ?? 0);
+        return $last === 0 || ($now - $last) >= $cooldownSeconds;
+    }
+
+    public function markBark(PluginContext $context, int $characterId, int $nowUnix = 0): void
+    {
+        if ($characterId <= 0) {
+            return;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $actors = $this->loadAllRaw($context);
+        if (isset($actors['cid:' . $characterId]) && is_array($actors['cid:' . $characterId])) {
+            $actors['cid:' . $characterId]['last_bark_unix'] = $now;
+            $context->saveStore()->set(self::STORE_KEY, $actors);
+        }
+    }
+
+    public function canTriggerIdle(PluginContext $context, int $characterId, int $cooldownSeconds = 25, int $nowUnix = 0): bool
+    {
+        if ($characterId <= 0) {
+            return false;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $actors = $this->loadAllRaw($context);
+        $last = (int) ($actors['cid:' . $characterId]['last_idle_unix'] ?? 0);
+        return $last === 0 || ($now - $last) >= $cooldownSeconds;
+    }
+
+    public function markIdle(PluginContext $context, int $characterId, int $nowUnix = 0): void
+    {
+        if ($characterId <= 0) {
+            return;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $actors = $this->loadAllRaw($context);
+        if (isset($actors['cid:' . $characterId]) && is_array($actors['cid:' . $characterId])) {
+            $actors['cid:' . $characterId]['last_idle_unix'] = $now;
+            $context->saveStore()->set(self::STORE_KEY, $actors);
+        }
+    }
+
+    public static function pickStageIdle(int $stage, bool $sapHaze = false, bool $postDose = false, int $seed = 0): string
+    {
+        if ($postDose) {
+            return $sapHaze ? 'IdleWarmHands' : 'IdleCivilWarCheer';
+        }
+        if ($stage === 1 && $sapHaze) {
+            return 'IdleWarmHands';
+        }
+        $pool = match ($stage) {
+            1 => ['IdleLaugh', 'IdleApplaud2', 'IdleGetAttention'],
+            2 => ['IdleCiceroDance1', 'IdleCiceroDance2', 'IdleCiceroDance3', 'IdleCiceroAgitated'],
+            3 => ['IdleWipeBrow', 'IdleSleepNod', 'IdleWarmHands'],
+            default => [],
+        };
+        if ($pool === []) {
+            return '';
+        }
+        $idx = abs($seed > 0 ? $seed : time()) % count($pool);
+        return $pool[$idx];
+    }
+
+    public static function speedDeltaForStage(int $stage, PluginContext $context): float
+    {
+        if ($stage !== 2) {
+            return 0.0;
+        }
+        try {
+            return (float) max(0, min(35, (int) $context->setting('skooma_speed_boost')));
+        } catch (\Throwable) {
+            return 0.0;
+        }
     }
 
     public function clearAll(PluginContext $context): void

@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "0.5.1",
+    "version": "0.6.0",
     "description": "Living intimacy & substance system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, uploadable 7k+ scene DB, per-NPC sexual personalities & two-tier kinks with LLM auto-generation, afterglow memory, Fertility Mode Reloaded / FMR NG, and Skooma / Moon Sugar / Sleeping Tree Sap with addiction, withdrawal, and native TTS voice FX.",
     "authors": [
         {
@@ -312,6 +312,34 @@
             "default": true,
             "label": "NPCs Notice Player Skooma Use",
             "group": "Skooma & Substances"
+        },
+        "skooma_physical_fx_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Skooma Idles & Speed Boost",
+            "group": "Skooma & Substances"
+        },
+        "skooma_speed_boost": {
+            "type": "integer",
+            "default": 15,
+            "min": 0,
+            "max": 35,
+            "label": "Stage 2 Speed Boost Percent",
+            "group": "Skooma & Substances"
+        },
+        "skooma_unprompted_barks": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Unprompted Craving Barks",
+            "group": "Skooma & Substances"
+        },
+        "skooma_bark_cooldown_seconds": {
+            "type": "integer",
+            "default": 180,
+            "min": 30,
+            "max": 1800,
+            "label": "Craving Bark Cooldown Seconds",
+            "group": "Skooma & Substances"
         }
     },
     "actions": {
@@ -455,6 +483,15 @@
             "cooldown_scope": "actor",
             "available_to": ["npc", "follower"],
             "confirmation": "none"
+        },
+        "SkoomaFx": {
+            "cooldown_seconds": 1,
+            "cooldown_scope": "actor",
+            "available_to": ["npc", "follower"],
+            "confirmation": "none",
+            "game": {
+                "script": "CHIM_SharmatOStim"
+            }
         }
     },
     "event_types": {

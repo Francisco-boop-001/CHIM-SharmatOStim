@@ -46,6 +46,7 @@ final class SharmatAction implements ActionProvider
         private readonly ?IntimacyMemory $intimacyMemory = null,
         private readonly bool $isDirectionAction = false,
         private readonly ?SkoomaTracker $skoomaTracker = null,
+        private readonly bool $isInternalOnly = false,
     ) {
     }
 
@@ -56,6 +57,9 @@ final class SharmatAction implements ActionProvider
 
     public function description(ContextSectionsPayload $context): ?string
     {
+        if ($this->isInternalOnly) {
+            return null;
+        }
         if (!$this->pluginContext->setting('enabled')) {
             return null;
         }
@@ -83,6 +87,7 @@ final class SharmatAction implements ActionProvider
             : null;
 
         $skoomaStage = 0;
+        $bargainBlocked = false;
         if ($this->skoomaTracker !== null && self::safeBoolSetting($this->pluginContext, 'skooma_enabled', false)) {
             $skoomaState = $this->skoomaTracker->getActorState(
                 $this->pluginContext,
@@ -91,6 +96,7 @@ final class SharmatAction implements ActionProvider
                 $context->gamets,
             );
             $skoomaStage = is_array($skoomaState) ? (int) ($skoomaState['stage'] ?? 0) : 0;
+            $bargainBlocked = is_array($skoomaState) ? (bool) ($skoomaState['bargain_blocked'] ?? false) : false;
         }
 
         $thresholds = self::readThresholds($this->pluginContext);
@@ -104,6 +110,7 @@ final class SharmatAction implements ActionProvider
             $profile,
             $this->wireName,
             $skoomaStage,
+            $bargainBlocked,
         );
 
         return $allowed ? $this->descriptionText : null;

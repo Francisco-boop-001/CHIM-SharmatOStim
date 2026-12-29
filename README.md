@@ -4,9 +4,24 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.5.1 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.5.1).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.5.1/Chim4SharmatOStim-v0.5.1.zip). Static checks, Caprica bytecode verification, and **223 unit tests** pass; live Skyrim verification of `v0.5.1` is still ahead.
+**Release: [v0.6.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.6.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.6.0/Chim4SharmatOStim-v0.6.0.zip). Static checks, Caprica bytecode verification, and **246 unit tests** pass; live Skyrim verification of `v0.6.0` is still ahead.
 
-## What is new in v0.5.1
+## What is new in v0.6.0
+
+- **Formal Stage 3 Skooma Bargain & Bottle-Handover Tracker:**
+  - Watches CHIM 4's `items_transferred` physical facts to detect when the player hands over Skooma, Redwater Skooma, or Moon Sugar.
+  - Full state machine: **`paid_upfront`** → **`settled`** when the scene starts; or unpaid L3 scene **`in_scene_owed`** → **`owed`** at scene end (triggers an immediate demand bark) → **`stiffed`** after 2 unpaid dialogue turns or 2 in-game hours (triggers betrayal callout, blocks further bargains in `SentimentGate`, and lingers in memory until a bottle is actually handed over).
+  - Adds **3 new editable bargain prompts** (9 total): `skooma_bargain_paid_upfront`, `skooma_bargain_owed`, and `skooma_bargain_stiffed`.
+- **In-World Papyrus Skooma Physical Effects (`SkoomaFx`, zero ESP changes):**
+  - Hidden internal action dispatched via CHIM 4's `GameService::runAction()` (never offered to the LLM; failed receipts never trigger error dialogue).
+  - Plays stage-appropriate idles (`IdleCivilWarCheer` post-dose, `IdleLaugh`/`IdleApplaud2`/`IdleGetAttention` on L1, `IdleCiceroDance1..3`/`IdleCiceroAgitated` on L2, `IdleWipeBrow`/`IdleSleepNod`/`IdleWarmHands` on L3 withdrawal & Sleeping Tree Sap) — strictly skipped in OStim scenes, combat, dead, or `IsAnimationBusy`.
+  - Applies a tracked `SpeedMult` boost on Stage 2 (`skooma_speed_boost`, default `+15%`) with `CarryWeight` refresh pulse, restored cleanly on sober/detox/death and on `OnGameLoadedReset()`.
+- **Unprompted Stage 3 Craving Barks & Demand Callouts:**
+  - Uses CHIM 4's native `GameService::startTurn()` (short, no Rechat, rate-limited by `skooma_bark_cooldown_seconds`, skipped in-scene).
+- **Updated Web UI (`Skooma & Substances` tab + NPC `Intimacy` strip):**
+  - Shows live **Bargain** badge and quick **Bottle**, **FX**, and **Bark** test buttons for NPCs right beside **L1 / L2 / L3 / Sap / Sober**.
+
+## What is in v0.5.1
 
 - **Profile Generator JSON truncation fix:** Raised `IntimacyProfileGenerator` `max_tokens` from `950` → `4096` (with one automatic retry at `6144` tokens and compact JSON nudge), stripped `<think>`/`<reasoning>` blocks and trailing commas in JSON extraction, and improved empty/truncated error hints. Fixes failures on thinking/reasoning connectors (e.g. DeepSeek thinking variants) that hit `finish_reason: length` before finishing JSON.
 - **Inline `Generator Model` picker:** Surfaced the `profile_llm_connector` dropdown right inside both **NPC Profiles** and every NPC's **Intimacy** tab (saves immediately to plugin settings via CHIM 4's settings API; also still available in **Server Plugins → ShARMAT OStim Bridge → Settings → Intimacy Profiles**).
@@ -32,16 +47,16 @@ Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin 
 
 ## Install / upgrade
 
-1. Download **Chim4SharmatOStim-v0.5.1.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.5.0` / `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
+1. Download **Chim4SharmatOStim-v0.6.0.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.5.x` / `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
 2. Keep `CHIM_SharmatOStim.esp` enabled (unchanged, `Skyrim.esm` sole master).
-3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.5.1`). Your existing `7,217` OStim scenes, Fertility state, and Intimacy Profiles stay intact.
+3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.6.0`). Your existing `7,217` OStim scenes, Fertility state, Intimacy Profiles, and Skooma state stay intact.
 4. Open **Server Plugins → ShARMAT OStim Bridge → Open** (**OStim, Profiles, Fertility & Skooma**) and check the new **Skooma & Substances** tab.
 
 Do **not** add `CHIM_API.pex` — CHIM 4 ships its own copy. No third-party scene prose or drug prompts are bundled.
 
 ## Verification status
 
-Offline checks passed: `php -l` (all 20 plugin PHP files + test runner), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, 24 files, 387,329 bytes), `223/223` PHP unit tests, unchanged `v0.4.0` Caprica-verified Papyrus scripts (`0` errors, `0` warnings, `verify_pex_bytecode.py` PASSED), unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
+Offline checks passed: Caprica compile (`0` errors, `0` warnings, `410 ms`), `verify_pex_bytecode.py v0.6.0` PASSED (`0` `CAST <array> None`, `23/23` ModEvents, `10/10` context event types / `11` call sites, `0` `AIAgent` hits), `php -l` (`21/21` clean), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, 24 files), `246/246` PHP unit tests, unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
 
 Live Skyrim SE + CHIM 4 verification is still ahead.
 

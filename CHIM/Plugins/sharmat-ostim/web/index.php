@@ -439,8 +439,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
               <th>Stage</th>
               <th>Substance</th>
               <th>Left</th>
-              <th>72h Doses</th>
-              <th>Addicted</th>
+              <th>Doses</th>
+              <th>Bargain</th>
               <th>TTS FX</th>
               <th>Quick Actions</th>
             </tr>
@@ -1103,6 +1103,9 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     ['skooma_stage_3', 'Stage 3 — Withdrawal / Craving'],
     ['skooma_sap_haze', 'Sleeping Tree Sap — Dreamy Haze'],
     ['skooma_addiction_bargain', 'Stage 3 — Addiction Bargain (opt-in setting)'],
+    ['skooma_bargain_paid_upfront', 'Bargain — Paid Upfront (Skooma Handed Over)'],
+    ['skooma_bargain_owed', 'Bargain — Owed After Scene (Demand Payment)'],
+    ['skooma_bargain_stiffed', 'Bargain — Stiffed / Betrayed (Blocks New Bargains)'],
     ['skooma_player_high', 'Player Awareness — NPC Notices Player High'],
   ];
 
@@ -1133,13 +1136,23 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     $('sk-tbody').innerHTML = actors.map((a) => {
       const bCls = a.sap_haze && a.stage === 1 ? 'sk-haze' : ('sk-' + a.stage);
       const payloadBase = JSON.stringify({ is_player: !!a.is_player, character_id: a.character_id || 0, name: a.name || '' });
+      const bg = a.bargain_status || 'none';
+      const bgBadge = bg === 'stiffed' ? '<span class="so-badge sk-3">stiffed</span>'
+        : bg === 'owed' || bg === 'in_scene_owed' ? `<span class="so-badge sk-2">${esc(bg)}</span>`
+        : bg === 'paid_upfront' || bg === 'settled' ? `<span class="so-badge sk-1">${esc(bg)}</span>`
+        : '<span style="color:#77819b;">—</span>';
+      const npcExtras = (!a.is_player && a.character_id > 0)
+        ? `<button type="button" class="so-btn so-btn-sm" data-sk-op="give_bottle" data-sk-actor='${esc(payloadBase)}' title="Simulate handing over a Skooma bottle">Bottle</button>
+           <button type="button" class="so-btn so-btn-sm" data-sk-op="test_idle" data-sk-actor='${esc(payloadBase)}' title="Trigger stage idle & SpeedMult in-game">FX</button>
+           <button type="button" class="so-btn so-btn-sm" data-sk-op="test_bark" data-sk-actor='${esc(payloadBase)}' title="Trigger short withdrawal craving bark">Bark</button>`
+        : '';
       return `<tr>
         <td>${esc(a.is_player ? (a.name || 'Player') + ' (Player)' : (a.name || 'NPC #' + a.character_id))}</td>
-        <td><span class="so-badge ${bCls}">L${esc(a.stage)} ${esc(a.stage_label)}</span></td>
+        <td><span class="so-badge ${bCls}">L${esc(a.stage)} ${esc(a.stage_label)}</span>${a.addicted ? ' <span class="so-badge sk-3">addicted</span>' : ''}</td>
         <td>${esc(a.substance_label || a.substance)}</td>
         <td>${esc(a.hours_left ?? 0)}h</td>
         <td>${esc(a.doses_72h ?? 0)}</td>
-        <td>${a.addicted ? '<span class="so-badge sk-3">Yes</span>' : 'No'}</td>
+        <td>${bgBadge}</td>
         <td style="font-size:0.78rem;color:#b7c1db;">${esc(skTtsSummary(a, fxOn, tempo))}</td>
         <td>
           <div class="so-row" style="gap:4px;">
@@ -1147,6 +1160,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
             <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="2" data-sk-sub="redwater_skooma" data-sk-actor='${esc(payloadBase)}'>L2</button>
             <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="3" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L3</button>
             <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="sleeping_tree_sap" data-sk-actor='${esc(payloadBase)}'>Sap</button>
+            ${npcExtras}
             <button type="button" class="so-btn so-btn-danger so-btn-sm" data-sk-op="sober" data-sk-actor='${esc(payloadBase)}'>Sober</button>
           </div>
         </td>
@@ -1204,9 +1218,9 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     if (!btn) return;
     const actor = JSON.parse(btn.dataset.skActor || '{}');
     const op = btn.dataset.skOp;
-    skSendActorAction(op === 'sober'
-      ? { op: 'sober', ...actor }
-      : { op: 'set_stage', stage: Number(btn.dataset.skStage || 0), substance: btn.dataset.skSub || 'skooma', ...actor });
+    skSendActorAction(op === 'set_stage'
+      ? { op: 'set_stage', stage: Number(btn.dataset.skStage || 0), substance: btn.dataset.skSub || 'skooma', ...actor }
+      : { op, ...actor });
   });
 
   function skTestBody(stage, substance, op = 'set_stage') {

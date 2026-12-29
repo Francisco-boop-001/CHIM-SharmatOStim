@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace SharmatOStim;
 
+use Chim\Managers\PluginManager\Api\GameService;
 use Chim\Managers\PluginManager\Api\Hooks;
 use Chim\Managers\PluginManager\Api\Payload\ActionCompletedPayload;
 use Chim\Managers\PluginManager\Api\Payload\ApiResponse;
@@ -187,11 +188,42 @@ final class SharmatOStimPlugin implements PluginInterface
      */
     public function onDialogueReplyCompleted(PluginContext $context, DialogueReplyCompletedEvent $event, int $nowUnix = 0): ?array
     {
-        if (!$context->setting('enabled') || !$context->setting('intimacy_profiles_enabled') || !$context->setting('auto_generate_profiles')) {
+        if (!$context->setting('enabled')) {
             return null;
         }
         $cid = $event->npcCharacterId;
         if ($cid === null || $cid <= 0) {
+            return null;
+        }
+
+        // Advance unpaid Skooma bargain tick & maintain/clear in-world Skooma FX.
+        if ((bool) $context->setting('skooma_enabled')) {
+            $tick = $this->skoomaTracker->recordBargainTurnTick($context, $cid, '', 0, $nowUnix);
+            if ($tick !== null && !empty($tick['just_stiffed'])) {
+                $this->dispatchCravingBark(
+                    $context,
+                    $cid,
+                    'You went through with an intimate scene during skooma withdrawal expecting skooma, and the player never paid you. Call them out sharply and refuse further bargains until paid upfront.',
+                    $nowUnix,
+                    bypassCooldown: true,
+                );
+            }
+            $st = $this->skoomaTracker->getActorState($context, $cid, '', 0, $nowUnix);
+            if ($st !== null) {
+                $stage = (int) ($st['stage'] ?? 0);
+                if ($stage > 0 && $this->skoomaTracker->canTriggerIdle($context, $cid, 25, $nowUnix)) {
+                    $idle = SkoomaTracker::pickStageIdle($stage, (bool) ($st['sap_haze'] ?? false), false, $nowUnix);
+                    $speed = SkoomaTracker::speedDeltaForStage($stage, $context);
+                    $this->dispatchSkoomaFx($context, $cid, $idle, $speed, false);
+                    $this->skoomaTracker->markIdle($context, $cid, $nowUnix);
+                } elseif ($stage === 0 && !empty($st['had_speed_boost'])) {
+                    $this->dispatchSkoomaFx($context, $cid, '', 0.0, true);
+                    $this->skoomaTracker->markSpeedBoostCleared($context, $cid, '');
+                }
+            }
+        }
+
+        if (!$context->setting('intimacy_profiles_enabled') || !$context->setting('auto_generate_profiles')) {
             return null;
         }
         if ($this->profileStore->get($context, $cid) !== null) {
@@ -397,7 +429,49 @@ final class SharmatOStimPlugin implements PluginInterface
             }
             if ($op === 'sober') {
                 $this->skoomaTracker->soberActor($context, $cid, $name, $isPlayer);
+                if (!$isPlayer && $cid > 0) {
+                    $this->dispatchSkoomaFx($context, $cid, '', 0.0, true);
+                }
                 return new ApiResponse(200, ['ok' => true, 'actors' => $this->skoomaTracker->allActors($context)]);
+            }
+            if ($op === 'give_bottle') {
+                if ($isPlayer) {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'give_bottle targets an NPC.']);
+                }
+                $itemLabel = trim((string) ($body['item_name'] ?? 'Skooma'));
+                $state = $this->skoomaTracker->recordBottleReceived($context, $cid, $name, $itemLabel);
+                return new ApiResponse(200, ['ok' => true, 'state' => $state, 'actors' => $this->skoomaTracker->allActors($context)]);
+            }
+            if ($op === 'mark_stiffed') {
+                if ($isPlayer) {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'mark_stiffed targets an NPC.']);
+                }
+                $state = $this->skoomaTracker->markStiffedManual($context, $cid, $name);
+                return new ApiResponse(200, ['ok' => true, 'state' => $state, 'actors' => $this->skoomaTracker->allActors($context)]);
+            }
+            if ($op === 'test_idle') {
+                if ($isPlayer || $cid <= 0) {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'Provide a valid NPC character_id for test_idle.']);
+                }
+                $st = $this->skoomaTracker->getActorState($context, $cid, $name);
+                $stage = $st !== null ? (int) ($st['stage'] ?? 1) : 1;
+                $sap = $st !== null && !empty($st['sap_haze']);
+                $idle = SkoomaTracker::pickStageIdle(max(1, $stage), $sap, false);
+                $sent = $this->dispatchSkoomaFx($context, $cid, $idle, SkoomaTracker::speedDeltaForStage($stage, $context), false);
+                return new ApiResponse(200, ['ok' => true, 'sent' => $sent, 'idle' => $idle]);
+            }
+            if ($op === 'test_bark') {
+                if ($isPlayer || $cid <= 0) {
+                    return new ApiResponse(400, ['ok' => false, 'error' => 'Provide a valid NPC character_id for test_bark.']);
+                }
+                $sent = $this->dispatchCravingBark(
+                    $context,
+                    $cid,
+                    'You are aching from skooma withdrawal right now. Mutter a sharp, desperate craving line or hint at wanting a bottle.',
+                    0,
+                    bypassCooldown: true,
+                );
+                return new ApiResponse(200, ['ok' => true, 'sent' => $sent]);
             }
             if ($op === 'dose') {
                 $itemName = trim((string) ($body['item_name'] ?? 'Skooma'));
@@ -408,11 +482,19 @@ final class SharmatOStimPlugin implements PluginInterface
                     $this->skoomaPrompts->getMatchTerms($context),
                 ) ?? ['kind' => 'skooma', 'label' => 'Skooma', 'potency' => 1, 'sap_haze' => false, 'mild' => false];
                 $state = $this->skoomaTracker->recordDose($context, $cid, $name, $isPlayer, $classified);
+                if (!$isPlayer && $cid > 0) {
+                    $idle = SkoomaTracker::pickStageIdle((int) $state['stage'], (bool) $state['sap_haze'], true);
+                    $this->dispatchSkoomaFx($context, $cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), false);
+                }
                 return new ApiResponse(200, ['ok' => true, 'state' => $state, 'actors' => $this->skoomaTracker->allActors($context)]);
             }
             $stage = (int) ($body['stage'] ?? 0);
             $substance = trim((string) ($body['substance'] ?? 'skooma'));
             $state = $this->skoomaTracker->setManualStage($context, $cid, $name, $isPlayer, $stage, $substance);
+            if (!$isPlayer && $cid > 0) {
+                $idle = SkoomaTracker::pickStageIdle((int) $state['stage'], (bool) $state['sap_haze'], false);
+                $this->dispatchSkoomaFx($context, $cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), $stage === 0);
+            }
             return new ApiResponse(200, ['ok' => true, 'state' => $state, 'actors' => $this->skoomaTracker->allActors($context)]);
         });
 
@@ -505,11 +587,14 @@ final class SharmatOStimPlugin implements PluginInterface
 
         $state = $this->skoomaTracker->getActorState($context, $payload->npcCharacterId, $npcName, $payload->gamets, $nowUnix);
         $npcStage = $state !== null ? (int) ($state['stage'] ?? 0) : 0;
+        $bargainStatus = $state !== null ? (string) ($state['bargain_status'] ?? 'none') : 'none';
+        $bargainItem = $state !== null ? (string) ($state['bargain_item'] ?? 'skooma') : 'skooma';
 
         if ($npcStage >= 1 && $state !== null) {
             $vars = [
                 'substance' => (string) ($state['substance_label'] ?? 'Skooma'),
                 'hours_left' => (string) ($state['hours_left'] ?? 0),
+                'item' => $bargainItem,
             ];
             $key = ($npcStage === 1 && !empty($state['sap_haze']))
                 ? 'skooma_sap_haze'
@@ -517,9 +602,17 @@ final class SharmatOStimPlugin implements PluginInterface
             if (isset($templates[$key])) {
                 $lines[] = SkoomaPromptStore::render($templates[$key], $vars);
             }
-            if ($npcStage >= 3 && (bool) $context->setting('skooma_addiction_bargain')) {
+            if ($npcStage >= 3 && (bool) $context->setting('skooma_addiction_bargain') && $bargainStatus !== 'stiffed') {
                 $lines[] = SkoomaPromptStore::render($templates['skooma_addiction_bargain'], $vars);
             }
+        }
+
+        if ($bargainStatus === 'paid_upfront' && isset($templates['skooma_bargain_paid_upfront'])) {
+            $lines[] = SkoomaPromptStore::render($templates['skooma_bargain_paid_upfront'], ['item' => $bargainItem]);
+        } elseif ($bargainStatus === 'owed' && isset($templates['skooma_bargain_owed'])) {
+            $lines[] = SkoomaPromptStore::render($templates['skooma_bargain_owed'], ['item' => $bargainItem]);
+        } elseif ($bargainStatus === 'stiffed' && isset($templates['skooma_bargain_stiffed'])) {
+            $lines[] = SkoomaPromptStore::render($templates['skooma_bargain_stiffed'], ['item' => $bargainItem]);
         }
 
         if ((bool) $context->setting('skooma_player_awareness')) {
@@ -665,6 +758,9 @@ final class SharmatOStimPlugin implements PluginInterface
      */
     public function onActionCompleted(PluginContext $context, ActionCompletedPayload $payload): ActionCompletedPayload
     {
+        if ($payload->action === 'SkoomaFx') {
+            return $payload;
+        }
         if (!$context->setting('enabled') || !$payload->firstResult || $payload->actorCharacterId === null) {
             return $payload;
         }
@@ -807,6 +903,7 @@ final class SharmatOStimPlugin implements PluginInterface
             self::EVENT_SCENE_STARTED => (function () use ($context, $payload, $nowUnix): void {
                 $this->sceneTracker->recordSceneStarted($context, $payload->event, $nowUnix);
                 $this->intimacyMemory->recordSceneStarted($context, $payload->event, $nowUnix);
+                $this->trackBargainForSceneEvent($context, $payload->event, started: true, nowUnix: $nowUnix);
             })(),
             self::EVENT_SCENE_CHANGED => (function () use ($context, $payload, $nowUnix): void {
                 $this->sceneTracker->recordSceneChanged($context, $payload->event, $nowUnix);
@@ -820,6 +917,7 @@ final class SharmatOStimPlugin implements PluginInterface
                 $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $names) : ['summary' => ''];
                 $this->intimacyMemory->recordSceneEnded($context, $payload->event, (string) ($desc['summary'] ?? ''), $nowUnix);
                 $this->sceneTracker->recordSceneEnded($context, $payload->event);
+                $this->trackBargainForSceneEvent($context, $payload->event, started: false, nowUnix: $nowUnix);
             })(),
             self::EVENT_FERTILITY_STATUS => $this->fertilityTracker->recordStatus($context, $payload->event, $nowUnix),
             self::EVENT_FERTILITY_CONCEPTION => $this->fertilityTracker->recordConception($context, $payload->event, $nowUnix),
@@ -908,7 +1006,131 @@ final class SharmatOStimPlugin implements PluginInterface
         if (SentimentGate::isProtectedMinorName($actorName)) {
             return;
         }
-        $this->skoomaTracker->recordDose($context, $cid, $actorName, false, $classified, 0, $nowUnix);
+        $state = $this->skoomaTracker->recordDose($context, $cid, $actorName, false, $classified, 0, $nowUnix);
+        $idle = SkoomaTracker::pickStageIdle((int) $state['stage'], (bool) $state['sap_haze'], true, $nowUnix);
+        $this->dispatchSkoomaFx($context, $cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), false);
+    }
+
+    /**
+     * Dispatches background SkoomaFx idle animation and SpeedMult boost via CHIM 4's GameService.
+     * Never throws when no game is connected or in offline unit tests.
+     */
+    public function dispatchSkoomaFx(
+        PluginContext $context,
+        int $characterId,
+        string $idle,
+        float $speedDelta,
+        bool $reset = false,
+    ): bool {
+        if ($characterId <= 0 || !$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+            return false;
+        }
+        try {
+            if (!(bool) $context->setting('skooma_physical_fx_enabled')) {
+                return false;
+            }
+        } catch (Throwable) {
+            return false;
+        }
+        if (!$reset && $this->sceneTracker->isActorInScene($context, $characterId, null)) {
+            return false;
+        }
+        try {
+            $context->game()->runAction($characterId, 'SkoomaFx', null, $reset ? 0.0 : 1.0, [
+                'idle' => $idle,
+                'speed_delta' => max(0.0, min(35.0, $speedDelta)),
+                'reset' => $reset,
+            ]);
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Dispatches a rate-limited short craving or bargain callout turn via CHIM 4's GameService.
+     */
+    public function dispatchCravingBark(
+        PluginContext $context,
+        int $characterId,
+        string $instruction,
+        int $nowUnix = 0,
+        bool $bypassCooldown = false,
+    ): bool {
+        if ($characterId <= 0 || !$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+            return false;
+        }
+        try {
+            if (!(bool) $context->setting('skooma_unprompted_barks')) {
+                return false;
+            }
+        } catch (Throwable) {
+            return false;
+        }
+        if ($this->sceneTracker->isActorInScene($context, $characterId, null)) {
+            return false;
+        }
+        $cooldown = 180;
+        try {
+            $cooldown = max(30, min(1800, (int) $context->setting('skooma_bark_cooldown_seconds')));
+        } catch (Throwable) {
+            // Keep default cooldown.
+        }
+        if (!$bypassCooldown && !$this->skoomaTracker->canTriggerBark($context, $characterId, $cooldown, $nowUnix)) {
+            return false;
+        }
+        try {
+            $context->game()->startTurn($characterId, $instruction, [
+                'length' => GameService::SHORT,
+                'max_words' => 28,
+                'rechat' => false,
+            ]);
+            $this->skoomaTracker->markBark($context, $characterId, $nowUnix);
+            return true;
+        } catch (Throwable) {
+            return false;
+        }
+    }
+
+    /**
+     * Updates bargain state on OStim scene start/end and triggers immediate owed demand bark.
+     *
+     * @param array<string, mixed> $event
+     */
+    private function trackBargainForSceneEvent(PluginContext $context, array $event, bool $started, int $nowUnix = 0): void
+    {
+        if (!$context->setting('enabled') || !$context->setting('skooma_enabled')) {
+            return;
+        }
+        $gamets = (int) ($event['gamets'] ?? 0);
+        $chars = is_array($event['characters_present'] ?? null)
+            ? $event['characters_present']
+            : (is_array($event['characters'] ?? null) ? $event['characters'] : []);
+        foreach ($chars as $entry) {
+            if (!is_array($entry) || !empty($entry['player'])) {
+                continue;
+            }
+            $cid = (int) ($entry['character_id'] ?? 0);
+            $nm = trim((string) ($entry['name'] ?? ''));
+            if (SentimentGate::isProtectedMinorName($nm) || ($cid <= 0 && $nm === '')) {
+                continue;
+            }
+            if ($started) {
+                $this->skoomaTracker->recordBargainSceneStarted($context, $cid, $nm, $gamets, $nowUnix);
+            } else {
+                $ended = $this->skoomaTracker->recordBargainSceneEnded($context, $cid, $nm, $gamets, $nowUnix);
+                if ($ended !== null && ($ended['bargain_status'] ?? '') === 'owed' && $cid > 0) {
+                    $this->dispatchCravingBark(
+                        $context,
+                        $cid,
+                        'You just went through with an intimate scene during skooma withdrawal expecting skooma in return and have not been paid yet. Demand the bottle right now.',
+                        $nowUnix,
+                        bypassCooldown: true,
+                    );
+                    $this->dispatchSkoomaFx($context, $cid, SkoomaTracker::pickStageIdle(3, false, false, $nowUnix), 0.0, false);
+                }
+            }
+        }
     }
 
     /**
@@ -956,7 +1178,65 @@ final class SharmatOStimPlugin implements PluginInterface
                     $nm = trim((string) ($entry['name'] ?? ''));
                     if ($cid > 0 || $nm !== '') {
                         $this->skoomaTracker->soberActor($context, $cid, $nm, false);
+                        if ($cid > 0) {
+                            $this->dispatchSkoomaFx($context, $cid, '', 0.0, true);
+                        }
                     }
+                }
+            }
+            return;
+        }
+
+        // Formal Skooma bottle handover tracking (PhysicalFact items_transferred).
+        if ($action === 'items_transferred') {
+            $direction = strtolower(trim((string) ($evPayload['direction'] ?? '')));
+            $items = is_array($evPayload['items'] ?? null) ? $evPayload['items'] : [];
+            if ($items === [] || ($direction !== 'give' && $direction !== 'take')) {
+                return;
+            }
+            $actor = null;
+            $target = null;
+            foreach ($characters as $entry) {
+                if (!is_array($entry)) {
+                    continue;
+                }
+                $role = strtolower(trim((string) ($entry['role'] ?? '')));
+                if ($role === 'actor') {
+                    $actor = $entry;
+                } elseif ($role === 'target') {
+                    $target = $entry;
+                }
+            }
+            if ($actor === null || $target === null) {
+                return;
+            }
+            // Player gave to NPC (actor=player, target=NPC, direction=give)
+            // OR NPC took from player (actor=NPC, target=player, direction=take)
+            $receiver = null;
+            if ($direction === 'give' && !empty($actor['player']) && empty($target['player'])) {
+                $receiver = $target;
+            } elseif ($direction === 'take' && empty($actor['player']) && !empty($target['player'])) {
+                $receiver = $actor;
+            }
+            if ($receiver === null) {
+                return;
+            }
+            $rCid = (int) ($receiver['character_id'] ?? 0);
+            $rName = trim((string) ($receiver['name'] ?? ''));
+            if (SentimentGate::isProtectedMinorName($rName) || ($rCid <= 0 && $rName === '')) {
+                return;
+            }
+            $customTerms = $this->skoomaPrompts->getMatchTerms($context);
+            foreach ($items as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                $iName = is_string($item['name'] ?? null) ? $item['name'] : null;
+                $formId = is_string($item['form_id'] ?? null) ? $item['form_id'] : null;
+                $classified = SkoomaPromptStore::classifyItem($iName, $formId, 'Skyrim.esm', $customTerms);
+                if ($classified !== null) {
+                    $this->skoomaTracker->recordBottleReceived($context, $rCid, $rName, $classified['label'], $gamets, $nowUnix);
+                    break;
                 }
             }
             return;
@@ -1003,7 +1283,11 @@ final class SharmatOStimPlugin implements PluginInterface
                 return;
             }
             if ($cid > 0 || $nm !== '') {
-                $this->skoomaTracker->recordDose($context, $cid, $nm, false, $classified, $gamets, $nowUnix);
+                $state = $this->skoomaTracker->recordDose($context, $cid, $nm, false, $classified, $gamets, $nowUnix);
+                if ($cid > 0) {
+                    $idle = SkoomaTracker::pickStageIdle((int) $state['stage'], (bool) $state['sap_haze'], true, $nowUnix);
+                    $this->dispatchSkoomaFx($context, $cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), false);
+                }
                 return;
             }
         }

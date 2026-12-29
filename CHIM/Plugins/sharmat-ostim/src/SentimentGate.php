@@ -104,6 +104,7 @@ final class SentimentGate
      * @param array<string, mixed>|null $profile Optional NPC intimacy profile.
      * @param string|null $actionName Optional wire action name for hard-limit checks.
      * @param int $skoomaStage Active Skooma stage (0=sober, 1=euphoric, 2=wired, 3=withdrawal).
+     * @param bool $bargainBlocked True when NPC was recently stiffed and refuses new bargains until paid upfront.
      */
     public static function evaluate(
         string $category,
@@ -113,6 +114,7 @@ final class SentimentGate
         ?array $profile = null,
         ?string $actionName = null,
         int $skoomaStage = 0,
+        bool $bargainBlocked = false,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
             return true;
@@ -141,7 +143,7 @@ final class SentimentGate
         $boldMode = (bool) ($thresholds['bold_mode'] ?? false) || (bool) ($profile['is_bold'] ?? false);
         $isWorker = (bool) ($profile['is_worker'] ?? false);
         $skoomaAffects = (bool) ($thresholds['skooma_affects_intimacy'] ?? false);
-        $skoomaBargain = (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
+        $skoomaBargain = !$bargainBlocked && (bool) ($thresholds['skooma_addiction_bargain'] ?? false) && $skoomaStage >= 3;
 
         if ($vector === null) {
             return $openMode || $isWorker || ($skoomaBargain && $category === self::CATEGORY_SEXUAL) || $thresholds['allow_when_no_sentiment'];
@@ -231,6 +233,7 @@ final class SentimentGate
         ?array $profile = null,
         ?string $actionName = null,
         int $skoomaStage = 0,
+        bool $bargainBlocked = false,
     ): bool {
         if ($category === self::CATEGORY_ALWAYS || $category === self::CATEGORY_REFUSE) {
             return true;
@@ -249,6 +252,6 @@ final class SentimentGate
             return true;
         }
         $vector = $this->vectorFor($playthroughId, $characterId, $gamets);
-        return self::evaluate($category, $actorName, $vector, $thresholds, $profile, $actionName, $skoomaStage);
+        return self::evaluate($category, $actorName, $vector, $thresholds, $profile, $actionName, $skoomaStage, $bargainBlocked);
     }
 }

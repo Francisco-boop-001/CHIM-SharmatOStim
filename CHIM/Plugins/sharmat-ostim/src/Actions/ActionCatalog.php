@@ -61,6 +61,9 @@ final class ActionCatalog
         $optAct = ActionArgument::string('act', false, 'Optional act category to shift toward (e.g. vaginal, oral, anal, handjob, boobjob, massage, kiss).', 32);
         $reqPace = ActionArgument::string('pace', true, 'Desired pace adjustment: slower or faster.', 16);
         $optReason = ActionArgument::string('reason', false, 'Short in-character reason for refusing intimacy.', 120);
+        $optIdle = ActionArgument::string('idle', false, 'Internal idle animation name for SkoomaFx.', 64);
+        $optSpeedDelta = ActionArgument::number('speed_delta', false, 'Internal SpeedMult delta (0 to 35).', 0, 35);
+        $optReset = ActionArgument::boolean('reset', false, 'Reset tracked SpeedMult boost.');
 
         return [
             new SharmatAction(
@@ -206,6 +209,16 @@ final class ActionCatalog
                 [$optReason],
                 isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'SkoomaFx', 'skooma_fx',
+                'Internal server-triggered Skooma animation and speed boost action.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [$optIdle, $optSpeedDelta, $optReset],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: false, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                isInternalOnly: true,
             ),
         ];
     }

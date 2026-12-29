@@ -305,13 +305,17 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     updateBadge(data.profile ? data.profile.source : null);
     applyProfile(data.profile || data.defaults || {});
 
-    if (data.skooma && Number(data.skooma.stage || 0) > 0) {
+    if (data.skooma && (Number(data.skooma.stage || 0) > 0 || (data.skooma.bargain_status && data.skooma.bargain_status !== 'none'))) {
       const sk = data.skooma;
+      const bg = sk.bargain_status && sk.bargain_status !== 'none'
+        ? `<span class="son-badge ${sk.bargain_status === 'stiffed' ? 'ai' : 'user'}">Bargain: ${sk.bargain_status.replace(/_/g, ' ')}</span>`
+        : '';
       $('son-skooma-card').style.display = 'block';
       $('son-skooma-strip').innerHTML = `<span>Substance: <strong>${sk.substance_label || 'Skooma'}</strong></span>`
         + `<span>Stage: <strong>L${sk.stage} (${sk.stage_label || ''})</strong></span>`
         + `<span>Left: <strong>${sk.hours_left ?? 0}h</strong></span>`
-        + (sk.addicted ? '<span class="son-badge ai">Addicted</span>' : '');
+        + (sk.addicted ? '<span class="son-badge ai">Addicted</span>' : '')
+        + bg;
     } else {
       $('son-skooma-card').style.display = 'none';
     }

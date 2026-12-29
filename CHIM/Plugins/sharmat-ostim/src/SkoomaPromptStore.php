@@ -77,6 +77,9 @@ final class SkoomaPromptStore
             'skooma_stage_3' => 'You are deep in skooma withdrawal ({{hours_left}}h to detox). Your hands tremble, your jaw feels tight, a cold sweat clings to your skin, and you are irritable, aching, and desperate for another bottle.',
             'skooma_sap_haze' => 'Sleeping Tree Sap has pulled you into a dreamy, dissociative purple-tinted haze ({{hours_left}}h left). Your thoughts drift slowly, edges soften, and words come unhurried and floaty.',
             'skooma_addiction_bargain' => 'Your craving is overriding pride right now. If someone offers skooma or moon sugar, you are willing to barter favors or intimacy to quiet the shaking.',
+            'skooma_bargain_paid_upfront' => 'The player just handed you {{item}} upfront to honor your craving bargain. Keep your word — or take the hit right away.',
+            'skooma_bargain_owed' => 'You just went through with an intimate scene during withdrawal expecting skooma in return, and you still have not been paid. Demand the bottle now.',
+            'skooma_bargain_stiffed' => 'You gave in during withdrawal expecting skooma, and the player stiffed you without paying. You feel used, furious, and refuse to bargain again until you hold a bottle in your hand first.',
             'skooma_player_high' => 'The player is visibly riding {{substance}} right now — flushed, bright-eyed, and unusually keyed up.',
         ];
     }

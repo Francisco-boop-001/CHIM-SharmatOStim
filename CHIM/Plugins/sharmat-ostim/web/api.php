@@ -445,9 +445,78 @@ try {
             $sendJson(400, ['ok' => false, 'error' => 'Provide is_player=true or a valid character_id/name.']);
             return;
         }
+        $tryFx = static function (int $npcId, string $idle, float $speed, bool $reset) use ($context): bool {
+            if ($npcId <= 0 || !(bool) $context->setting('skooma_enabled') || !(bool) $context->setting('skooma_physical_fx_enabled')) {
+                return false;
+            }
+            try {
+                $context->game()->runAction($npcId, 'SkoomaFx', null, $reset ? 0.0 : 1.0, [
+                    'idle' => $idle,
+                    'speed_delta' => max(0.0, min(35.0, $speed)),
+                    'reset' => $reset,
+                ]);
+                return true;
+            } catch (Throwable) {
+                return false;
+            }
+        };
         if ($op === 'sober') {
             $skoomaTracker->soberActor($context, $cid, $name, $isPlayer);
+            if (!$isPlayer && $cid > 0) {
+                $tryFx($cid, '', 0.0, true);
+            }
             $sendJson(200, ['ok' => true, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
+        if ($op === 'give_bottle') {
+            if ($isPlayer) {
+                $sendJson(400, ['ok' => false, 'error' => 'give_bottle targets an NPC.']);
+                return;
+            }
+            $itemLabel = trim((string) ($body['item_name'] ?? 'Skooma'));
+            $state = $skoomaTracker->recordBottleReceived($context, $cid, $name, $itemLabel);
+            $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
+        if ($op === 'mark_stiffed') {
+            if ($isPlayer) {
+                $sendJson(400, ['ok' => false, 'error' => 'mark_stiffed targets an NPC.']);
+                return;
+            }
+            $state = $skoomaTracker->markStiffedManual($context, $cid, $name);
+            $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
+        if ($op === 'test_idle') {
+            if ($isPlayer || $cid <= 0) {
+                $sendJson(400, ['ok' => false, 'error' => 'Provide a valid NPC character_id for test_idle.']);
+                return;
+            }
+            $st = $skoomaTracker->getActorState($context, $cid, $name);
+            $stage = $st !== null ? (int) ($st['stage'] ?? 1) : 1;
+            $sap = $st !== null && !empty($st['sap_haze']);
+            $idle = SkoomaTracker::pickStageIdle(max(1, $stage), $sap, false);
+            $sent = $tryFx($cid, $idle, SkoomaTracker::speedDeltaForStage($stage, $context), false);
+            $sendJson(200, ['ok' => true, 'sent' => $sent, 'idle' => $idle]);
+            return;
+        }
+        if ($op === 'test_bark') {
+            if ($isPlayer || $cid <= 0) {
+                $sendJson(400, ['ok' => false, 'error' => 'Provide a valid NPC character_id for test_bark.']);
+                return;
+            }
+            $sent = false;
+            try {
+                $context->game()->startTurn(
+                    $cid,
+                    'You are aching from skooma withdrawal right now. Mutter a sharp, desperate craving line or hint at wanting a bottle.',
+                    ['length' => \Chim\Managers\PluginManager\Api\GameService::SHORT, 'max_words' => 28, 'rechat' => false],
+                );
+                $sent = true;
+            } catch (Throwable) {
+                $sent = false;
+            }
+            $sendJson(200, ['ok' => true, 'sent' => $sent]);
             return;
         }
         if ($op === 'dose') {
@@ -459,12 +528,20 @@ try {
                 $skoomaPrompts->getMatchTerms($context),
             ) ?? ['kind' => 'skooma', 'label' => 'Skooma', 'potency' => 1, 'sap_haze' => false, 'mild' => false];
             $state = $skoomaTracker->recordDose($context, $cid, $name, $isPlayer, $classified);
+            if (!$isPlayer && $cid > 0) {
+                $idle = SkoomaTracker::pickStageIdle((int) $state['stage'], (bool) $state['sap_haze'], true);
+                $tryFx($cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), false);
+            }
             $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
             return;
         }
         $stage = (int) ($body['stage'] ?? 0);
         $substance = trim((string) ($body['substance'] ?? 'skooma'));
         $state = $skoomaTracker->setManualStage($context, $cid, $name, $isPlayer, $stage, $substance);
+        if (!$isPlayer && $cid > 0) {
+            $idle = SkoomaTracker::pickStageIdle((int) $state['stage'], (bool) $state['sap_haze'], false);
+            $tryFx($cid, $idle, SkoomaTracker::speedDeltaForStage((int) $state['stage'], $context), $stage === 0);
+        }
         $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
         return;
     }
