@@ -19,4 +19,4 @@ Install the MO2 ZIP and enable `CHIM_SharmatOStim.esp`; CHIM 4 syncs `CHIM/Plugi
 
 ## Status
 
-Offline-tested `v0.5.0`. No third-party scene prose or drug prompts are bundled. Live Skyrim SE + CHIM 4 verification is still ahead.
+Offline-tested `v0.5.1`. No third-party scene prose or drug prompts are bundled. Live Skyrim SE + CHIM 4 verification is still ahead.

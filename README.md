@@ -4,9 +4,15 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.5.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.5.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.5.0/Chim4SharmatOStim-v0.5.0.zip). Static checks, Caprica bytecode verification, and **217 unit tests** pass; live Skyrim verification of `v0.5.0` is still ahead.
+**Release: [v0.5.1 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.5.1).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.5.1/Chim4SharmatOStim-v0.5.1.zip). Static checks, Caprica bytecode verification, and **223 unit tests** pass; live Skyrim verification of `v0.5.1` is still ahead.
 
-## What is new in v0.5.0
+## What is new in v0.5.1
+
+- **Profile Generator JSON truncation fix:** Raised `IntimacyProfileGenerator` `max_tokens` from `950` → `4096` (with one automatic retry at `6144` tokens and compact JSON nudge), stripped `<think>`/`<reasoning>` blocks and trailing commas in JSON extraction, and improved empty/truncated error hints. Fixes failures on thinking/reasoning connectors (e.g. DeepSeek thinking variants) that hit `finish_reason: length` before finishing JSON.
+- **Inline `Generator Model` picker:** Surfaced the `profile_llm_connector` dropdown right inside both **NPC Profiles** and every NPC's **Intimacy** tab (saves immediately to plugin settings via CHIM 4's settings API; also still available in **Server Plugins → ShARMAT OStim Bridge → Settings → Intimacy Profiles**).
+- **Fixed Skooma tab JS bug in `v0.5.0`:** Removed a duplicated Skooma JS block accidentally trapped inside the OStim scene filter reset handler.
+
+## What is in v0.5.0
 
 - **Skooma & Substances (new 4th tab: `Skooma & Substances`, zero ESP or Papyrus changes):**
   - Detects consumption natively via CHIM 4's `game.event.received`, `game.event.recorded` (`consume_item`), and `core.action.completed` (`consume`), with automatic deduplication so one bottle never counts twice.
@@ -26,16 +32,16 @@ Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin 
 
 ## Install / upgrade
 
-1. Download **Chim4SharmatOStim-v0.5.0.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
+1. Download **Chim4SharmatOStim-v0.5.1.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.5.0` / `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
 2. Keep `CHIM_SharmatOStim.esp` enabled (unchanged, `Skyrim.esm` sole master).
-3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.5.0`). Your existing `7,217` OStim scenes, Fertility state, and Intimacy Profiles stay intact.
+3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.5.1`). Your existing `7,217` OStim scenes, Fertility state, and Intimacy Profiles stay intact.
 4. Open **Server Plugins → ShARMAT OStim Bridge → Open** (**OStim, Profiles, Fertility & Skooma**) and check the new **Skooma & Substances** tab.
 
 Do **not** add `CHIM_API.pex` — CHIM 4 ships its own copy. No third-party scene prose or drug prompts are bundled.
 
 ## Verification status
 
-Offline checks passed: `php -l` (all 20 plugin PHP files + test runner), `plugins.php pack` (`warnings: []`, 24 files, 388,009 bytes), `217/217` PHP unit tests, unchanged `v0.4.0` Caprica-verified Papyrus scripts (`0` errors, `0` warnings, `verify_pex_bytecode.py` PASSED), unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
+Offline checks passed: `php -l` (all 20 plugin PHP files + test runner), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, 24 files, 387,329 bytes), `223/223` PHP unit tests, unchanged `v0.4.0` Caprica-verified Papyrus scripts (`0` errors, `0` warnings, `verify_pex_bytecode.py` PASSED), unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
 
 Live Skyrim SE + CHIM 4 verification is still ahead.
 

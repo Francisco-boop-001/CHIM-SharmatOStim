@@ -8,9 +8,11 @@
 declare(strict_types=1);
 
 $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
+$settingsApiRaw = preg_replace('#/plugin/[^/]+/?$#', '/plugins/' . rawurlencode($web->pluginId) . '/settings?for=web', rtrim($web->apiBase, '/'));
+$settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw : '', ENT_QUOTES, 'UTF-8');
 $charId = max(0, (int) ($_GET['character_id'] ?? 0));
 ?>
-<div id="so-npc-tab" class="plugin-web-page so-npc-wrap" data-api="<?= $apiUrl ?>" data-cid="<?= $charId ?>">
+<div id="so-npc-tab" class="plugin-web-page so-npc-wrap" data-api="<?= $apiUrl ?>" data-settings-api="<?= $settingsApiUrl ?>" data-cid="<?= $charId ?>">
   <style>
     .so-npc-wrap {
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -72,6 +74,9 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       <div class="son-meta" id="son-meta"></div>
     </div>
     <div class="son-row">
+      <select id="son-gen-model" class="son-select" style="width:auto; max-width:240px;" title="Profile Generator Model">
+        <option value="0">Global Default</option>
+      </select>
       <button type="button" class="son-btn son-btn-ai" id="son-gen-btn">Generate with AI</button>
       <button type="button" class="son-btn son-btn-primary" id="son-save-btn">Save Profile</button>
       <button type="button" class="son-btn son-btn-danger" id="son-del-btn">Clear</button>
@@ -174,6 +179,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
   const root = document.getElementById('so-npc-tab');
   if (!root) return;
   const API = root.dataset.api;
+  const SETTINGS_API = root.dataset.settingsApi || '';
   const CID = Number(root.dataset.cid || 0);
   const $ = (id) => document.getElementById(id);
   let tagBanks = { normal: [], secret: [] };
@@ -374,6 +380,46 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     }
   });
 
+  async function loadGenModelChoices() {
+    if (!SETTINGS_API) return;
+    try {
+      const res = await fetch(SETTINGS_API, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      const data = await res.json();
+      if (!res.ok) return;
+      const sel = $('son-gen-model');
+      const rows = (data.connectors && Array.isArray(data.connectors.llm)) ? data.connectors.llm : [];
+      let savedVal = 0;
+      for (const sec of (data.sections || [])) {
+        for (const s of (sec.settings || [])) {
+          if (s.key === 'profile_llm_connector') savedVal = Number(s.value || 0);
+        }
+      }
+      sel.innerHTML = '<option value="0">Global Default</option>'
+        + rows.map((r) => `<option value="${Number(r.id)}">${String(r.label || ('#' + r.id)).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}</option>`).join('');
+      sel.value = String(savedVal);
+    } catch (_) { /* ignore */ }
+  }
+
+  $('son-gen-model').addEventListener('change', async (e) => {
+    if (!SETTINGS_API) return;
+    const val = Number(e.target.value || 0);
+    setStatus('Saving generator model...');
+    try {
+      const res = await fetch(SETTINGS_API, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Chim-Request': 'plugins' },
+        body: JSON.stringify({ profile_llm_connector: val === 0 ? null : val }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setStatus(data.error || 'Could not save generator model.', 'err'); return; }
+      setStatus(val === 0 ? 'Generator model set to Global Default.' : 'Generator model updated.', 'ok');
+    } catch (err) {
+      setStatus('Could not save generator model: ' + (err.message || err), 'err');
+    }
+  });
+
+  loadGenModelChoices();
   load();
 })();
 </script>

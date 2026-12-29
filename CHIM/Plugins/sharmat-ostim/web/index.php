@@ -7,8 +7,10 @@
 declare(strict_types=1);
 
 $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
+$settingsApiRaw = preg_replace('#/plugin/[^/]+/?$#', '/plugins/' . rawurlencode($web->pluginId) . '/settings?for=web', rtrim($web->apiBase, '/'));
+$settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw : '', ENT_QUOTES, 'UTF-8');
 ?>
-<div id="sharmat-scenes-app" class="so-app" data-api="<?= $apiUrl ?>">
+<div id="sharmat-scenes-app" class="so-app" data-api="<?= $apiUrl ?>" data-settings-api="<?= $settingsApiUrl ?>">
   <style>
     .so-app {
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -287,6 +289,10 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
       <div class="so-head" style="margin-bottom:10px;">
         <h3 style="margin:0;">Per-NPC Intimacy Profiles</h3>
         <div class="so-row">
+          <label for="so-gen-model" style="font-size:0.8rem; color:#aab2c8; white-space:nowrap;">Generator Model</label>
+          <select id="so-gen-model" class="so-select" style="width:auto; max-width:300px;" title="Profile Generator Model">
+            <option value="0">Global Default</option>
+          </select>
           <button type="button" class="so-btn so-btn-primary" id="np-batch-btn">Batch Generate Missing</button>
           <button type="button" class="so-btn" id="np-refresh-btn">Refresh</button>
         </div>
@@ -468,7 +474,8 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
   const root = document.getElementById('sharmat-scenes-app');
   if (!root) return;
   const API = root.dataset.api;
-  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, npcItems: [] };
+  const SETTINGS_API = root.dataset.settingsApi || '';
+  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, genModelLoaded: false, npcItems: [] };
   const $ = (id) => document.getElementById(id);
 
   function esc(v) {
@@ -490,6 +497,7 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
       if (target === 'fertility' && !state.fertLoaded) {
         loadFertility();
       } else if (target === 'profiles' && !state.profilesLoaded) {
+        loadGenModelChoices();
         loadNpcProfiles();
         loadTagBanks();
       } else if (target === 'skooma' && !state.skoomaLoaded) {
@@ -784,166 +792,56 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
     $('so-search').value = '';
     $('so-filter-modpack').value = '';
     $('so-filter-source').value = '';
-    // ---- Skooma & Substances ----
-  const SK_PROMPT_FIELDS = [
-    ['skooma_stage_1', 'Stage 1 — Euphoric Rush'],
-    ['skooma_stage_2', 'Stage 2 — Wired / Peaking'],
-    ['skooma_stage_3', 'Stage 3 — Withdrawal / Craving'],
-    ['skooma_sap_haze', 'Sleeping Tree Sap — Dreamy Haze'],
-    ['skooma_addiction_bargain', 'Stage 3 — Addiction Bargain (opt-in setting)'],
-    ['skooma_player_high', 'Player Awareness — NPC Notices Player High'],
-  ];
-
-  function skTtsSummary(a, fxOn, tempo) {
-    if (!fxOn || !a.stage) return '—';
-    if (a.sap_haze && a.stage === 1) return '0.90x · -0.4st · wob 0.25';
-    const t = Number(tempo?.[a.stage] ?? 1).toFixed(2);
-    if (a.stage === 1) return `${t}x · +0.4st`;
-    if (a.stage === 2) return `${t}x · +0.8st · wob 0.12`;
-    if (a.stage === 3) return `${t}x · -0.5st · wob 0.28`;
-    return '—';
-  }
-
-  function renderSkoomaActors(actors, fxOn, tempo) {
-    const active = actors.filter((a) => a.stage >= 1).length;
-    const l2 = actors.filter((a) => a.stage === 2).length;
-    const l3 = actors.filter((a) => a.stage === 3).length;
-    const add = actors.filter((a) => a.addicted).length;
-    $('sk-stat-active').textContent = String(active);
-    $('sk-stat-l2').textContent = String(l2);
-    $('sk-stat-l3').textContent = String(l3);
-    $('sk-stat-addicted').textContent = String(add);
-
-    if (!actors.length) {
-      $('sk-tbody').innerHTML = '<tr><td colspan="8" style="color:#959eb8;">No active Skooma or substance states in this save yet.</td></tr>';
-      return;
-    }
-    $('sk-tbody').innerHTML = actors.map((a) => {
-      const bCls = a.sap_haze && a.stage === 1 ? 'sk-haze' : ('sk-' + a.stage);
-      const payloadBase = JSON.stringify({ is_player: !!a.is_player, character_id: a.character_id || 0, name: a.name || '' });
-      return `<tr>
-        <td>${esc(a.is_player ? (a.name || 'Player') + ' (Player)' : (a.name || 'NPC #' + a.character_id))}</td>
-        <td><span class="so-badge ${bCls}">L${esc(a.stage)} ${esc(a.stage_label)}</span></td>
-        <td>${esc(a.substance_label || a.substance)}</td>
-        <td>${esc(a.hours_left ?? 0)}h</td>
-        <td>${esc(a.doses_72h ?? 0)}</td>
-        <td>${a.addicted ? '<span class="so-badge sk-3">Yes</span>' : 'No'}</td>
-        <td style="font-size:0.78rem;color:#b7c1db;">${esc(skTtsSummary(a, fxOn, tempo))}</td>
-        <td>
-          <div class="so-row" style="gap:4px;">
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L1</button>
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="2" data-sk-sub="redwater_skooma" data-sk-actor='${esc(payloadBase)}'>L2</button>
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="3" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L3</button>
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="sleeping_tree_sap" data-sk-actor='${esc(payloadBase)}'>Sap</button>
-            <button type="button" class="so-btn so-btn-danger so-btn-sm" data-sk-op="sober" data-sk-actor='${esc(payloadBase)}'>Sober</button>
-          </div>
-        </td>
-      </tr>`;
-    }).join('');
-  }
-
-  function renderSkoomaPrompts(prompts, terms) {
-    $('sk-prompts-form').innerHTML = SK_PROMPT_FIELDS.map(([key, lbl]) => `
-      <div class="so-field">
-        <label for="skp-${esc(key)}">${esc(lbl)} <span class="so-id">(${esc(key)})</span></label>
-        <textarea id="skp-${esc(key)}" data-sk-prompt-key="${esc(key)}" class="so-textarea so-textarea-sm">${esc(prompts[key] || '')}</textarea>
-      </div>
-    `).join('');
-    $('sk-match-terms').value = (terms || []).join(', ');
-  }
-
-  async function skSendActorAction(body) {
-    const res = await fetch(`${API}?action=skooma_actor_action`, {
-      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (!data.ok) {
-      setStatus('sk-action-status', data.error || 'Action failed.', 'err');
-      return;
-    }
-    setStatus('sk-action-status', 'Updated substance state.', 'ok');
-    loadSkoomaStateOnly();
-  }
-
-  async function loadSkoomaStateOnly() {
-    const stRes = await fetch(`${API}?action=skooma_state`, { credentials: 'same-origin' });
-    const stData = await stRes.json();
-    if (stData.ok) {
-      renderSkoomaActors(stData.actors || [], !!stData.tts_fx_enabled, stData.tempo || {});
-    }
-  }
-
-  async function loadSkooma() {
-    state.skoomaLoaded = true;
-    const [stRes, prRes] = await Promise.all([
-      fetch(`${API}?action=skooma_state`, { credentials: 'same-origin' }),
-      fetch(`${API}?action=skooma_prompts`, { credentials: 'same-origin' }),
-    ]);
-    const stData = await stRes.json();
-    const prData = await prRes.json();
-    if (stData.ok) renderSkoomaActors(stData.actors || [], !!stData.tts_fx_enabled, stData.tempo || {});
-    if (prData.ok) renderSkoomaPrompts(prData.prompts || {}, prData.match_terms || []);
-  }
-
-  $('sk-refresh-btn').addEventListener('click', loadSkooma);
-  $('sk-tbody').addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-sk-op]');
-    if (!btn) return;
-    const actor = JSON.parse(btn.dataset.skActor || '{}');
-    const op = btn.dataset.skOp;
-    skSendActorAction(op === 'sober'
-      ? { op: 'sober', ...actor }
-      : { op: 'set_stage', stage: Number(btn.dataset.skStage || 0), substance: btn.dataset.skSub || 'skooma', ...actor });
-  });
-
-  function skTestBody(stage, substance, op = 'set_stage') {
-    const isPlayer = $('sk-test-target').value === 'player';
-    const name = $('sk-test-name').value.trim();
-    return { op, is_player: isPlayer, name: isPlayer ? 'Player' : name, stage, substance };
-  }
-  $('sk-test-l1').addEventListener('click', () => skSendActorAction(skTestBody(1, 'skooma')));
-  $('sk-test-l2').addEventListener('click', () => skSendActorAction(skTestBody(2, 'redwater_skooma')));
-  $('sk-test-l3').addEventListener('click', () => skSendActorAction(skTestBody(3, 'skooma')));
-  $('sk-test-sap').addEventListener('click', () => skSendActorAction(skTestBody(1, 'sleeping_tree_sap')));
-  $('sk-test-sober').addEventListener('click', () => skSendActorAction(skTestBody(0, 'skooma', 'sober')));
-
-  $('sk-save-prompts-btn').addEventListener('click', async () => {
-    const prompts = {};
-    document.querySelectorAll('[data-sk-prompt-key]').forEach((el) => { prompts[el.dataset.skPromptKey] = el.value; });
-    const match_terms = $('sk-match-terms').value.split(/[\n,]+/).map((s) => s.trim()).filter(Boolean);
-    const res = await fetch(`${API}?action=skooma_prompts_save`, {
-      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompts, match_terms }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      renderSkoomaPrompts(data.prompts || {}, data.match_terms || []);
-      setStatus('sk-prompt-status', 'Skooma prompts & match terms saved.', 'ok');
-    } else {
-      setStatus('sk-prompt-status', data.error || 'Save failed.', 'err');
-    }
-  });
-  $('sk-reset-prompts-btn').addEventListener('click', async () => {
-    if (!confirm('Reset all Skooma prompts & match terms to defaults?')) return;
-    const res = await fetch(`${API}?action=skooma_prompts_save`, {
-      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reset: true }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      renderSkoomaPrompts(data.prompts || {}, data.match_terms || []);
-      setStatus('sk-prompt-status', 'Reset to built-in defaults.', 'ok');
-    }
-  });
-
-  loadList(1);
+    loadList(1);
   });
   $('so-prev').addEventListener('click', () => loadList(Math.max(1, state.page - 1)));
   $('so-next').addEventListener('click', () => loadList(Math.min(state.pages, state.page + 1)));
 
   // ---- NPC Profiles ----
   const splitTags = (s) => String(s || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+
+  async function loadGenModelChoices() {
+    if (!SETTINGS_API || state.genModelLoaded) return;
+    state.genModelLoaded = true;
+    try {
+      const res = await fetch(SETTINGS_API, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+      const data = await res.json();
+      if (!res.ok) return;
+      const sel = $('so-gen-model');
+      const rows = (data.connectors && Array.isArray(data.connectors.llm)) ? data.connectors.llm : [];
+      let savedVal = 0;
+      for (const sec of (data.sections || [])) {
+        for (const s of (sec.settings || [])) {
+          if (s.key === 'profile_llm_connector') savedVal = Number(s.value || 0);
+        }
+      }
+      sel.innerHTML = '<option value="0">Global Default</option>'
+        + rows.map((r) => `<option value="${Number(r.id)}">${esc(r.label || ('#' + r.id))}</option>`).join('');
+      sel.value = String(savedVal);
+    } catch (_) { /* ignore */ }
+  }
+
+  $('so-gen-model').addEventListener('change', async (e) => {
+    if (!SETTINGS_API) return;
+    const val = Number(e.target.value || 0);
+    setStatus('np-status', 'Saving generator model...');
+    try {
+      const res = await fetch(SETTINGS_API, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Chim-Request': 'plugins' },
+        body: JSON.stringify({ profile_llm_connector: val === 0 ? null : val }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus('np-status', data.error || 'Could not save generator model.', 'err');
+        return;
+      }
+      setStatus('np-status', val === 0 ? 'Generator model set to Global Default.' : 'Generator model updated.', 'ok');
+    } catch (err) {
+      setStatus('np-status', 'Could not save generator model: ' + (err.message || err), 'err');
+    }
+  });
 
   async function loadTagBanks() {
     const res = await fetch(`${API}?action=kink_tags_get`, { credentials: 'same-origin' });

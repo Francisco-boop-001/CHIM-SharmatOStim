@@ -21,25 +21,29 @@ final class IntimacyProfileGenerator
     private const COOLDOWNS_KEY = 'profile_gen_cooldowns';
     private const RETRY_BACKOFF_SECONDS = 600;
 
-    /** @var Closure(PluginContext, list<array{role: string, content: string}>): string */
+    /** @var Closure(PluginContext, list<array{role: string, content: string}>, array<string, mixed>): string */
     private Closure $chatFn;
 
     /**
-     * @param (callable(PluginContext, list<array{role: string, content: string}>): string)|null $chatFn Optional test double.
+     * @param (callable(PluginContext, list<array{role: string, content: string}>, array<string, mixed>): string)|(callable(PluginContext, list<array{role: string, content: string}>): string)|null $chatFn Optional test double.
      */
     public function __construct(
         private readonly IntimacyProfileStore $store,
         ?callable $chatFn = null,
     ) {
         if ($chatFn !== null) {
-            $this->chatFn = Closure::fromCallable($chatFn);
+            $closure = Closure::fromCallable($chatFn);
+            $this->chatFn = static function (PluginContext $ctx, array $messages, array $options = []) use ($closure): string {
+                return (string) $closure($ctx, $messages, $options);
+            };
         } else {
-            $this->chatFn = static function (PluginContext $ctx, array $messages): string {
-                return $ctx->llm()->chat($messages, 'profile_llm_connector', [
-                    'max_tokens' => 950,
-                    'temperature' => 0.75,
+            $this->chatFn = static function (PluginContext $ctx, array $messages, array $options = []): string {
+                $opts = $options !== [] ? $options : [
+                    'max_tokens' => 4096,
+                    'temperature' => 0.7,
                     'json' => true,
-                ]);
+                ];
+                return $ctx->llm()->chat($messages, 'profile_llm_connector', $opts);
             };
         }
     }
@@ -105,10 +109,30 @@ final class IntimacyProfileGenerator
         $messages = self::buildPromptMessages($npc, $factions, $tagBanks);
 
         try {
-            $rawReply = ($this->chatFn)($context, $messages);
+            $rawReply = ($this->chatFn)($context, $messages, [
+                'max_tokens' => 4096,
+                'temperature' => 0.7,
+                'json' => true,
+            ]);
             $decoded = self::extractJsonObject($rawReply);
             if ($decoded === null) {
-                throw new RuntimeException('Model did not return a valid JSON object.');
+                $retryMessages = array_merge($messages, [[
+                    'role' => 'user',
+                    'content' => 'Return ONLY one compact valid JSON object matching the exact schema above. Keep values concise; no markdown, no extra text.',
+                ]]);
+                $rawReply = ($this->chatFn)($context, $retryMessages, [
+                    'max_tokens' => 6144,
+                    'temperature' => 0.35,
+                    'json' => true,
+                ]);
+                $decoded = self::extractJsonObject($rawReply);
+            }
+            if ($decoded === null) {
+                $len = strlen(trim($rawReply));
+                if ($len === 0) {
+                    throw new RuntimeException('Model returned an empty response (likely exhausted max_tokens while thinking). Choose a non-thinking connector in Generator Model.');
+                }
+                throw new RuntimeException("Model did not return a valid JSON object (len={$len}). If using a thinking model, pick a non-thinking connector in Generator Model.");
             }
             $decoded['source'] = 'ai';
             $saved = $this->store->save($context, $characterId, $decoded, forceOverwriteUser: $force, nowUnix: $now);
@@ -148,7 +172,7 @@ Required JSON keys:
   "spousal_status": "...",
   "privacy_preference": "...",
   "afterglow_style": "1 short sentence on how they behave right after intimacy ends",
-  "sex_prompt": "2-4 vivid, grounded sentences describing their distinct personality, tempo, emotional style, and boundaries during intimate scenes",
+  "sex_prompt": "2-3 crisp, grounded sentences describing their distinct personality, tempo, emotional style, and boundaries during intimate scenes",
   "normal_kinks": ["2 to 4 lowercase preferences fitting their personality"],
   "normal_kinks_threshold": 35,
   "secret_kinks": ["1 to 3 deeper hidden desires they only share with high trust"],
@@ -180,7 +204,8 @@ TXT;
     }
 
     /**
-     * Extracts the first valid JSON object from raw model output (tolerates markdown fences).
+     * Extracts the first valid JSON object from raw model output (tolerates thinking blocks,
+     * markdown fences, surrounding prose, and trailing commas).
      *
      * @return array<string, mixed>|null
      */
@@ -190,22 +215,33 @@ TXT;
         if ($trimmed === '') {
             return null;
         }
-        $decoded = json_decode($trimmed, true);
-        if (is_array($decoded) && !array_is_list($decoded)) {
-            return $decoded;
+        $cleaned = preg_replace('/<(?:think|reasoning)>.*?<\/(?:think|reasoning)>/is', '', $trimmed);
+        $trimmed = trim(is_string($cleaned) ? $cleaned : $trimmed);
+        if ($trimmed === '') {
+            return null;
         }
+
+        $candidates = [$trimmed];
         if (preg_match('/```(?:json)?\s*(\{.*?\})\s*```/is', $trimmed, $m) === 1) {
-            $decoded = json_decode($m[1], true);
-            if (is_array($decoded) && !array_is_list($decoded)) {
-                return $decoded;
-            }
+            $candidates[] = $m[1];
         }
         $start = strpos($trimmed, '{');
         $end = strrpos($trimmed, '}');
         if ($start !== false && $end !== false && $end > $start) {
-            $decoded = json_decode(substr($trimmed, $start, $end - $start + 1), true);
+            $candidates[] = substr($trimmed, $start, $end - $start + 1);
+        }
+
+        foreach ($candidates as $candidate) {
+            $decoded = json_decode($candidate, true);
             if (is_array($decoded) && !array_is_list($decoded)) {
                 return $decoded;
+            }
+            $noTrailing = preg_replace('/,\s*([}\]])/', '$1', $candidate);
+            if (is_string($noTrailing) && $noTrailing !== $candidate) {
+                $decoded = json_decode($noTrailing, true);
+                if (is_array($decoded) && !array_is_list($decoded)) {
+                    return $decoded;
+                }
             }
         }
         return null;
