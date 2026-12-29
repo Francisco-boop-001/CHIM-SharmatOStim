@@ -31,6 +31,13 @@ Float[] _fertTurnLastTimes
 Actor[] _skoomaSpeedActors
 Float[] _skoomaSpeedDeltas
 
+; --- v1.0.0 live excitement, hotkey consent, timed pulse & Sap collapse ---
+Bool[] _threadHotkeyOriginated
+Float[] _threadStartedAt
+Actor[] _excActors
+Float[] _excOrigMults
+Actor[] _sapCollapsedActors
+
 ; --- Pending confirmation queue (4 slots) ---
 Bool[] _confirmActive
 String[] _confirmTokens
@@ -134,6 +141,36 @@ Function EnsureArrays()
             sk += 1
         EndWhile
     EndIf
+
+    ; Safe mid-save upgrade guard for v1.0.0 arrays.
+    If _threadHotkeyOriginated.Length != 8
+        _threadHotkeyOriginated = new Bool[8]
+        Int hk = 0
+        While hk < 8
+            _threadHotkeyOriginated[hk] = False
+            hk += 1
+        EndWhile
+    EndIf
+    If _threadStartedAt.Length != 8
+        _threadStartedAt = new Float[8]
+        Int sa = 0
+        While sa < 8
+            _threadStartedAt[sa] = 0.0
+            sa += 1
+        EndWhile
+    EndIf
+    If _excActors.Length != 8 || _excOrigMults.Length != 8
+        _excActors = new Actor[8]
+        _excOrigMults = new Float[8]
+        Int ex = 0
+        While ex < 8
+            _excOrigMults[ex] = 1.0
+            ex += 1
+        EndWhile
+    EndIf
+    If _sapCollapsedActors.Length != 8
+        _sapCollapsedActors = new Actor[8]
+    EndIf
 EndFunction
 
 Event OnInit()
@@ -202,7 +239,11 @@ Function RegisterAllEvents()
     RegisterForModEvent("ocum_play_cum_shoot_effect", "OnOCumShoot")
     RegisterForModEvent("ocum_applied_cum", "OnOCumApplied")
 
-    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode + OCum).")
+    ; NPC-to-NPC autonomous invite phase (v1.0.0)
+    UnregisterForModEvent("ostim_npc_invite")
+    RegisterForModEvent("ostim_npc_invite", "OnOStimNpcInvite")
+
+    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode + OCum + NpcInvite).")
 EndFunction
 
 Function OnGameLoadedReset()
@@ -272,7 +313,29 @@ Function OnGameLoadedReset()
         i += 1
     EndWhile
 
+    UnregisterForUpdate()
+
+    i = 0
+    While i < 8
+        Actor exA = _excActors[i]
+        If exA != None
+            OActor.SetExcitementMultiplier(exA, _excOrigMults[i])
+            _excActors[i] = None
+        EndIf
+        _excOrigMults[i] = 1.0
+        Actor sapA = _sapCollapsedActors[i]
+        If sapA != None
+            CHIM_API.SetAnimationBusy(sapA, False)
+            CHIM_API.ClearActorState(sapA, "sharmat-ostim.sap_collapsed")
+            _sapCollapsedActors[i] = None
+        EndIf
+        _threadHotkeyOriginated[i] = False
+        _threadStartedAt[i] = 0.0
+        i += 1
+    EndWhile
+
     CHIM_API.ClearActorStateForAll("sharmat-ostim.in_scene")
+    CHIM_API.ClearActorStateForAll("sharmat-ostim.sap_collapsed")
     RegisterAllEvents()
     Debug.Trace("[CHIM-SharmatOStim] OnGameLoadedReset complete.")
 EndFunction
@@ -306,6 +369,8 @@ Function RegisterLaunchedThread(Int tid, Actor[] roster, String sceneId)
     _threadActive[slot] = True
     _threadIds[slot] = tid
     _threadScenes[slot] = sceneId
+    _threadHotkeyOriginated[slot] = False
+    _threadStartedAt[slot] = Utility.GetCurrentRealTime()
     StashActorsInSlot(slot, clean)
     ApplySceneLocks(clean, sceneId)
 
@@ -314,6 +379,7 @@ Function RegisterLaunchedThread(Int tid, Actor[] roster, String sceneId)
         _threadLastChangeSent[slot] = Utility.GetCurrentRealTime()
         EmitSceneStarted(tid, clean, sceneId)
     EndIf
+    RegisterForSingleUpdate(15.0)
 EndFunction
 
 Function OnOStimPlayerStart(String eventName, String strArg, Float numArg, Form sender)
@@ -332,8 +398,11 @@ Function HandleThreadStart(Int tid, String jsonStr)
     EndIf
 
     Int slot = EnsureThreadSlot(tid)
-    If !_threadActive[slot] || _threadIds[slot] != tid
+    Bool wasRegistered = (_threadActive[slot] && _threadIds[slot] == tid)
+    If !wasRegistered
         _threadStartEmitted[slot] = False
+        _threadHotkeyOriginated[slot] = True
+        _threadStartedAt[slot] = Utility.GetCurrentRealTime()
     EndIf
 
     String sceneId = ResolveSceneId(jsonStr, tid)
@@ -353,6 +422,7 @@ Function HandleThreadStart(Int tid, String jsonStr)
         _threadLastChangeSent[slot] = Utility.GetCurrentRealTime()
         EmitSceneStarted(tid, clean, sceneId)
     EndIf
+    RegisterForSingleUpdate(15.0)
 EndFunction
 
 Function ApplySceneLocks(Actor[] clean, String sceneId)
@@ -379,16 +449,35 @@ Function EmitSceneStarted(Int tid, Actor[] clean, String sceneId)
         Return
     EndIf
 
-    String participantsJson = BuildStringArrayJson(clean)
-    String mouthBusyJson = BuildMouthBusyArrayJson(clean, sceneId)
+    Int sIdx = FindThreadSlot(tid)
+    Bool isHotkey = False
+    If sIdx >= 0
+        isHotkey = _threadHotkeyOriginated[sIdx]
+    EndIf
+    Bool isNpcOnly = IsNpcOnlyRoster(clean)
+    Int excAvg = ComputeAverageExcitement(clean)
+    String hotkeyJson = "false"
+    If isHotkey
+        hotkeyJson = "true"
+    EndIf
+    String npcOnlyJson = "false"
+    If isNpcOnly
+        npcOnlyJson = "true"
+    EndIf
+
+    String participantsCsv = TruncateText(BuildParticipantsCsv(clean), 400)
+    String mouthBusyCsv = TruncateText(BuildMouthBusyCsv(clean, sceneId), 400)
     String eventText = BuildParticipantsText(clean) + " began an OStim scene: " + sceneName + "."
     String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
     payloadJson += "\",\"thread_id\":" + tid
     payloadJson += ",\"scene_id\":\"" + EscapeJson(sceneId)
     payloadJson += "\",\"scene_name\":\"" + EscapeJson(sceneName)
     payloadJson += "\",\"act_summary\":\"" + EscapeJson(TruncateText(tagsCsv, 180))
-    payloadJson += "\",\"participants\":" + participantsJson
-    payloadJson += ",\"mouth_busy_names\":" + mouthBusyJson + "}"
+    payloadJson += "\",\"hotkey_started\":" + hotkeyJson
+    payloadJson += ",\"npc_only\":" + npcOnlyJson
+    payloadJson += ",\"excitement_avg\":" + excAvg
+    payloadJson += ",\"participants\":\"" + EscapeJson(participantsCsv)
+    payloadJson += "\",\"mouth_busy_names\":\"" + EscapeJson(mouthBusyCsv) + "\"}"
 
     CHIM_API.SendContextEvent("plugin.sharmat-ostim.scene_started", clean, roles, payloadJson)
 EndFunction
@@ -450,14 +539,22 @@ Function HandleSceneChanged(Int tid, String sceneId)
         Return
     EndIf
 
+    Bool isNpcOnlyC = IsNpcOnlyRoster(clean)
+    Int excAvgC = ComputeAverageExcitement(clean)
+    String npcOnlyJsonC = "false"
+    If isNpcOnlyC
+        npcOnlyJsonC = "true"
+    EndIf
     String eventText = BuildParticipantsText(clean) + " shifted the OStim scene to: " + sceneName + "."
     String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
     payloadJson += "\",\"thread_id\":" + tid
     payloadJson += ",\"scene_id\":\"" + EscapeJson(sceneId)
     payloadJson += "\",\"scene_name\":\"" + EscapeJson(sceneName)
     payloadJson += "\",\"tags\":\"" + EscapeJson(TruncateText(tagsCsv, 180))
-    payloadJson += "\",\"participants\":" + BuildStringArrayJson(clean)
-    payloadJson += ",\"mouth_busy_names\":" + BuildMouthBusyArrayJson(clean, sceneId) + "}"
+    payloadJson += "\",\"npc_only\":" + npcOnlyJsonC
+    payloadJson += ",\"excitement_avg\":" + excAvgC
+    payloadJson += ",\"participants\":\"" + EscapeJson(TruncateText(BuildParticipantsCsv(clean), 400))
+    payloadJson += "\",\"mouth_busy_names\":\"" + EscapeJson(TruncateText(BuildMouthBusyCsv(clean, sceneId), 400)) + "\"}"
 
     CHIM_API.SendContextEvent("plugin.sharmat-ostim.scene_changed", clean, roles, payloadJson)
 EndFunction
@@ -559,7 +656,14 @@ Function HandleThreadEnd(Int tid, String jsonStr)
         Return
     EndIf
 
-    Actor[] actors = ResolveActors(jsonStr, tid)
+    ; Prefer actors cached at scene_started/scene_changed before OStim tears down the thread.
+    Actor[] actors = OActorUtil.EmptyArray()
+    If slot >= 0
+        actors = ReadSlotActors(slot)
+    EndIf
+    If CountValidActors(actors) < 1
+        actors = ResolveActors(jsonStr, tid)
+    EndIf
     String sceneId = ResolveSceneId(jsonStr, tid)
     If sceneId == "" && slot >= 0
         sceneId = _threadScenes[slot]
@@ -569,6 +673,8 @@ Function HandleThreadEnd(Int tid, String jsonStr)
     If slot >= 0
         _threadActive[slot] = False
         _threadStartEmitted[slot] = False
+        _threadHotkeyOriginated[slot] = False
+        _threadStartedAt[slot] = 0.0
         _threadIds[slot] = -1
         _threadScenes[slot] = ""
         _threadLastChangeSent[slot] = 0.0
@@ -580,9 +686,13 @@ Function HandleThreadEnd(Int tid, String jsonStr)
     EndIf
 
     Actor[] clean = CompactActors(actors, 5)
+    If clean.Length < 1
+        Return
+    EndIf
     Int i = 0
     While i < clean.Length
         Actor a = clean[i]
+        RestoreExcitementMultiplier(a)
         If a != Game.GetPlayer()
             CHIM_API.SetMouthBusy(a, False)
             CHIM_API.SetAnimationBusy(a, False)
@@ -913,11 +1023,15 @@ String Function ResolveSceneId(String jsonStr, Int tid)
     Return sceneId
 EndFunction
 
+Bool Function IsValidParticipant(Actor a)
+    Return a != None && !a.IsDeleted() && a.GetFormID() != 0 && a.GetDisplayName() != ""
+EndFunction
+
 Int Function CountValidActors(Actor[] actors)
     Int n = 0
     Int i = 0
     While i < actors.Length
-        If actors[i] != None
+        If IsValidParticipant(actors[i])
             n += 1
         EndIf
         i += 1
@@ -929,7 +1043,7 @@ Actor[] Function CompactActors(Actor[] actors, Int maxCount)
     Int count = 0
     Int i = 0
     While i < actors.Length && count < maxCount
-        If actors[i] != None
+        If IsValidParticipant(actors[i])
             count += 1
         EndIf
         i += 1
@@ -938,7 +1052,7 @@ Actor[] Function CompactActors(Actor[] actors, Int maxCount)
     Int dst = 0
     i = 0
     While i < actors.Length && dst < count
-        If actors[i] != None
+        If IsValidParticipant(actors[i])
             out[dst] = actors[i]
             dst += 1
         EndIf
@@ -1063,34 +1177,32 @@ String Function BuildStateSummary(String sceneName, Actor[] actors)
     Return TruncateText(text, 155)
 EndFunction
 
-String Function BuildStringArrayJson(Actor[] actors)
-    String json = "["
+String Function BuildParticipantsCsv(Actor[] actors)
+    String csv = ""
     Int i = 0
     While i < actors.Length
         If i > 0
-            json += ","
+            csv += ","
         EndIf
-        json += "\"" + EscapeJson(actors[i].GetDisplayName()) + "\""
+        csv += actors[i].GetDisplayName()
         i += 1
     EndWhile
-    Return json + "]"
+    Return csv
 EndFunction
 
-String Function BuildMouthBusyArrayJson(Actor[] actors, String sceneId)
-    String json = "["
-    Bool first = True
+String Function BuildMouthBusyCsv(Actor[] actors, String sceneId)
+    String csv = ""
     Int i = 0
     While i < actors.Length
         If actors[i] != Game.GetPlayer() && IsActorMouthBusyInScene(actors[i], sceneId, i)
-            If !first
-                json += ","
+            If csv != ""
+                csv += ","
             EndIf
-            json += "\"" + EscapeJson(actors[i].GetDisplayName()) + "\""
-            first = False
+            csv += actors[i].GetDisplayName()
         EndIf
         i += 1
     EndWhile
-    Return json + "]"
+    Return csv
 EndFunction
 
 Bool Function CanRequestOrgasmTurn(Actor akActor)
@@ -1587,10 +1699,32 @@ EndFunction
 ; Tracks SpeedMult deltas per actor so sober/detox/save-load restores cleanly.
 ; ============================================================
 
-String Function ApplySkoomaFx(Actor akActor, String idleName, Float targetDelta, Bool doReset)
+String Function ApplySkoomaFx(Actor akActor, String idleName, Float targetDelta, Bool doReset, Bool doCollapse = False, Bool doRouse = False)
     EnsureArrays()
     If akActor == None || akActor.IsDead()
         Return "skipped:dead_or_missing"
+    EndIf
+
+    If doCollapse
+        If OActor.GetThreadID(akActor) < 0 && !akActor.IsInCombat()
+            akActor.PushActorAway(akActor, 0.8)
+            Debug.SendAnimationEvent(akActor, "IdleSleepNod")
+            CHIM_API.SetAnimationBusy(akActor, True)
+            CHIM_API.SetActorState(akActor, "sharmat-ostim.sap_collapsed", "collapsed in a Sleeping Tree Sap stupor", 0)
+            StashSapCollapsed(akActor)
+            Return "fx:sap_collapsed"
+        EndIf
+        Return "skipped:sap_collapse_busy"
+    EndIf
+
+    If doRouse || doReset
+        RemoveSapCollapsed(akActor)
+        CHIM_API.SetAnimationBusy(akActor, False)
+        CHIM_API.ClearActorState(akActor, "sharmat-ostim.sap_collapsed")
+        If doRouse
+            Debug.SendAnimationEvent(akActor, "IdleForceDefaultState")
+            Return "fx:sap_roused"
+        EndIf
     EndIf
 
     Float clamped = targetDelta
@@ -1707,18 +1841,15 @@ Function EmitOCumEvent(String kind, Actor orgasmer, Actor target, String area, S
 
     String orgName = orgasmer.GetDisplayName()
     String tgtName = ""
-    Actor[] evActors
-    String[] evRoles
+    Actor[] evActors = OActorUtil.ToArray(orgasmer)
+    String[] evRoles = new String[1]
+    evRoles[0] = "actor"
     If target != None && target != orgasmer
         tgtName = target.GetDisplayName()
         evActors = OActorUtil.ToArray(orgasmer, target)
         evRoles = new String[2]
         evRoles[0] = "actor"
         evRoles[1] = "partner"
-    Else
-        evActors = OActorUtil.ToArray(orgasmer)
-        evRoles = new String[1]
-        evRoles[0] = "actor"
     EndIf
 
     If evActors.Length != evRoles.Length || evActors.Length < 1
@@ -1744,4 +1875,261 @@ Function EmitOCumEvent(String kind, Actor orgasmer, Actor target, String area, S
     payloadJson += "\",\"target_name\":\"" + EscapeJson(tgtName) + "\"}"
 
     CHIM_API.SendContextEvent("plugin.sharmat-ostim.ocum_event", evActors, evRoles, payloadJson)
+EndFunction
+
+; ============================================================
+; v1.0.0 LIVE EXCITEMENT SYNC, PULSE LOOP, NPC INVITES & SAP COLLAPSE
+; ============================================================
+
+Bool Function IsNpcOnlyRoster(Actor[] actors)
+    Actor player = Game.GetPlayer()
+    Int i = 0
+    While i < actors.Length
+        If actors[i] == player
+            Return False
+        EndIf
+        i += 1
+    EndWhile
+    Return actors.Length > 0
+EndFunction
+
+Int Function ComputeAverageExcitement(Actor[] actors)
+    If actors.Length < 1
+        Return 0
+    EndIf
+    Float total = 0.0
+    Int cnt = 0
+    Int i = 0
+    While i < actors.Length
+        Actor a = actors[i]
+        If a != None && OActor.IsInOStim(a)
+            total += OActor.GetExcitement(a)
+            cnt += 1
+        EndIf
+        i += 1
+    EndWhile
+    If cnt == 0
+        Return 0
+    EndIf
+    Return (total / cnt) as Int
+EndFunction
+
+Function MarkThreadConsented(Int tid)
+    EnsureArrays()
+    Int slot = FindThreadSlot(tid)
+    If slot >= 0
+        _threadHotkeyOriginated[slot] = False
+    EndIf
+EndFunction
+
+Function EmitModEvent(String eventName, String strArg, Float numArg)
+    SendModEvent(eventName, strArg, numArg)
+EndFunction
+
+String Function ApplyExcitementSync(Actor akActor, Float targetArousal, Float mult)
+    EnsureArrays()
+    If akActor == None || akActor.IsDead()
+        Return "skipped:invalid"
+    EndIf
+
+    Float clampedA = targetArousal
+    If clampedA < 0.0
+        clampedA = 0.0
+    ElseIf clampedA > 100.0
+        clampedA = 100.0
+    EndIf
+
+    Bool oslaSynced = False
+    If Game.GetFormFromFile(0x806, "OSLAroused.esp") != None
+        OSLArousedNative.SetArousal(akActor, clampedA)
+        oslaSynced = True
+    EndIf
+
+    If OActor.IsInOStim(akActor)
+        Float cur = OActor.GetExcitement(akActor)
+        If cur < clampedA
+            OActor.SetExcitement(akActor, clampedA)
+        EndIf
+        Float clampedM = mult
+        If clampedM < 0.25
+            clampedM = 0.25
+        ElseIf clampedM > 3.0
+            clampedM = 3.0
+        EndIf
+        StashExcitementMultiplier(akActor)
+        OActor.SetExcitementMultiplier(akActor, clampedM)
+        Return "exc:synced=" + (clampedA as Int) + ",mult=" + clampedM
+    EndIf
+
+    If oslaSynced
+        Return "exc:osla=" + (clampedA as Int)
+    EndIf
+    Return "exc:cached=" + (clampedA as Int)
+EndFunction
+
+Function StashExcitementMultiplier(Actor akActor)
+    Int emptySlot = -1
+    Int i = 0
+    While i < 8
+        If _excActors[i] == akActor
+            Return
+        EndIf
+        If emptySlot < 0 && _excActors[i] == None
+            emptySlot = i
+        EndIf
+        i += 1
+    EndWhile
+    If emptySlot >= 0
+        _excActors[emptySlot] = akActor
+        _excOrigMults[emptySlot] = OActor.GetExcitementMultiplier(akActor)
+    EndIf
+EndFunction
+
+Function RestoreExcitementMultiplier(Actor akActor)
+    Int i = 0
+    While i < 8
+        If _excActors[i] == akActor
+            OActor.SetExcitementMultiplier(akActor, _excOrigMults[i])
+            _excActors[i] = None
+            _excOrigMults[i] = 1.0
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function StashSapCollapsed(Actor akActor)
+    Int i = 0
+    While i < 8
+        If _sapCollapsedActors[i] == akActor
+            Return
+        EndIf
+        If _sapCollapsedActors[i] == None
+            _sapCollapsedActors[i] = akActor
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function RemoveSapCollapsed(Actor akActor)
+    Int i = 0
+    While i < 8
+        If _sapCollapsedActors[i] == akActor
+            _sapCollapsedActors[i] = None
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Event OnUpdate()
+    EnsureArrays()
+    Int anyActive = 0
+    Float now = Utility.GetCurrentRealTime()
+    Int slot = 0
+    While slot < 8
+        If _threadActive[slot]
+            Int tid = _threadIds[slot]
+            If tid >= 0 && !OThread.IsRunning(tid)
+                HandleThreadEnd(tid, "")
+            Else
+                anyActive += 1
+                Actor[] clean = ReadSlotActors(slot)
+                If clean.Length >= 1
+                    String sceneId = _threadScenes[slot]
+                    If sceneId == ""
+                        sceneId = OThread.GetScene(tid)
+                    EndIf
+                    String sceneName = SafeSceneName(sceneId)
+                    Int excAvg = ComputeAverageExcitement(clean)
+                    Int elapsed = 0
+                    If _threadStartedAt[slot] > 0.0 && now >= _threadStartedAt[slot]
+                        elapsed = (now - _threadStartedAt[slot]) as Int
+                    EndIf
+                    String npcOnlyJson = "false"
+                    If IsNpcOnlyRoster(clean)
+                        npcOnlyJson = "true"
+                    EndIf
+                    String[] roles = BuildParticipantRoles(clean.Length)
+                    If clean.Length == roles.Length
+                        String payloadJson = "{\"text\":\"Active OStim pulse (" + EscapeJson(sceneName) + ", excitement " + excAvg + "%).\""
+                        payloadJson += ",\"thread_id\":" + tid
+                        payloadJson += ",\"scene_id\":\"" + EscapeJson(sceneId)
+                        payloadJson += "\",\"scene_name\":\"" + EscapeJson(sceneName)
+                        payloadJson += "\",\"elapsed_sec\":" + elapsed
+                        payloadJson += ",\"excitement_avg\":" + excAvg
+                        payloadJson += ",\"npc_only\":" + npcOnlyJson
+                        payloadJson += ",\"participants\":\"" + EscapeJson(TruncateText(BuildParticipantsCsv(clean), 400))
+                        payloadJson += "\",\"mouth_busy_names\":\"" + EscapeJson(TruncateText(BuildMouthBusyCsv(clean, sceneId), 400)) + "\"}"
+                        CHIM_API.SendContextEvent("plugin.sharmat-ostim.scene_pulse", clean, roles, payloadJson)
+                    EndIf
+                EndIf
+            EndIf
+        EndIf
+        slot += 1
+    EndWhile
+
+    If anyActive > 0
+        RegisterForSingleUpdate(15.0)
+    EndIf
+EndEvent
+
+Function OnOStimNpcInvite(String eventName, String inviteData, Float threadIdF, Form sender)
+    EnsureArrays()
+    If inviteData == ""
+        Return
+    EndIf
+    String[] parts = StringUtil.Split(inviteData, "^")
+    If parts.Length < 2
+        Return
+    EndIf
+    Actor domActor = CHIM_API.FindNearbyActor(parts[0], 1500.0)
+    Actor subActor = CHIM_API.FindNearbyActor(parts[1], 1500.0)
+    If domActor == None || subActor == None || domActor == subActor
+        Return
+    EndIf
+    If CHIM_SharmatOStim.IsProtectedMinor(domActor) || CHIM_SharmatOStim.IsProtectedMinor(subActor)
+        Return
+    EndIf
+
+    Actor[] evActors = OActorUtil.ToArray(domActor, subActor)
+    String[] evRoles = new String[2]
+    evRoles[0] = "initiator"
+    evRoles[1] = "partner"
+    String thirdName = ""
+    If parts.Length >= 3 && parts[2] != ""
+        Actor thirdActor = CHIM_API.FindNearbyActor(parts[2], 1500.0)
+        If thirdActor != None && !CHIM_SharmatOStim.IsProtectedMinor(thirdActor) && thirdActor != domActor && thirdActor != subActor
+            thirdName = thirdActor.GetDisplayName()
+            evActors = OActorUtil.ToArray(domActor, subActor, thirdActor)
+            evRoles = new String[3]
+            evRoles[0] = "initiator"
+            evRoles[1] = "partner"
+            evRoles[2] = "third"
+        EndIf
+    EndIf
+
+    Int tid = threadIdF as Int
+    String eventText = domActor.GetDisplayName() + " invited " + subActor.GetDisplayName()
+    If thirdName != ""
+        eventText += " and " + thirdName
+    EndIf
+    eventText += " to an intimate moment."
+
+    String payloadJson = "{\"text\":\"" + EscapeJson(eventText)
+    payloadJson += "\",\"thread_id\":" + tid
+    payloadJson += ",\"initiator\":\"" + EscapeJson(domActor.GetDisplayName())
+    payloadJson += "\",\"partner\":\"" + EscapeJson(subActor.GetDisplayName())
+    payloadJson += "\",\"third\":\"" + EscapeJson(thirdName) + "\"}"
+
+    If evActors.Length == evRoles.Length && evActors.Length >= 2
+        CHIM_API.SendContextEvent("plugin.sharmat-ostim.npc_invite", evActors, evRoles, payloadJson)
+    EndIf
+
+    If domActor != Game.GetPlayer() && !domActor.IsInCombat() && !CHIM_API.IsMouthBusy(domActor)
+        String detailsJson = "{\"thread_id\":" + tid
+        detailsJson += ",\"partner\":\"" + EscapeJson(subActor.GetDisplayName()) + "\"}"
+        CHIM_API.RequestTurn(domActor, "plugin.sharmat-ostim.npc_invite", detailsJson, False)
+    EndIf
 EndFunction

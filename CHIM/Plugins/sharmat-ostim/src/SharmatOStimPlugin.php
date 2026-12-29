@@ -1555,7 +1555,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $registrar->route('GET', 'customizations/export', function () use ($context): ApiResponse {
             return new ApiResponse(200, [
                 'ok' => true,
-                'version' => '1.0.1',
+                'version' => '1.0.2',
                 'exported_at' => gmdate('c'),
                 'prompt_overrides' => $this->promptRegistry->getOverrides($context),
                 'tuning_overrides' => $this->tuningStore->getOverrides($context),

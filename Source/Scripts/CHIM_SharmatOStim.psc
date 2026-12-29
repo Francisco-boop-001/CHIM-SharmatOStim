@@ -25,6 +25,21 @@ Function OnChimAction(String requestId, String asAction, Actor akActor, ObjectRe
         Return
     EndIf
 
+    ; --- AgreeToGoTraining (strictly non-sexual FMR NG grown-child action) ---
+    If asAction == "AgreeToGoTraining"
+        String trainTrade = CHIM_API.GetArgString(argsJson, "trade")
+        CHIM_SharmatOStimQuest qTrain = Quest.GetQuest("CHIM_SharmatOStimQuest") as CHIM_SharmatOStimQuest
+        If qTrain != None
+            qTrain.EmitModEvent("FMRNG_ChildAgreeTraining", akActor.GetDisplayName() + "|" + trainTrade, 0.0)
+        EndIf
+        If trainTrade != ""
+            CHIM_API.CompleteRequest(requestId, "succeeded", "agreed to train: " + trainTrade)
+        Else
+            CHIM_API.CompleteRequest(requestId, "succeeded", "agreed to go training")
+        EndIf
+        Return
+    EndIf
+
     If IsProtectedMinor(akActor)
         CHIM_API.CompleteRequest(requestId, "failed", "protected actor cannot perform this action")
         Return
@@ -32,7 +47,7 @@ Function OnChimAction(String requestId, String asAction, Actor akActor, ObjectRe
 
     CHIM_SharmatOStimQuest q = Quest.GetQuest("CHIM_SharmatOStimQuest") as CHIM_SharmatOStimQuest
 
-    ; --- SkoomaFx (internal background physical effects, v0.6.0) ---
+    ; --- SkoomaFx (internal background physical effects, v0.6.0 / Sap collapse v1.0.0) ---
     If asAction == "SkoomaFx"
         If q == None
             CHIM_API.CompleteRequest(requestId, "failed", "bridge quest unavailable")
@@ -41,8 +56,53 @@ Function OnChimAction(String requestId, String asAction, Actor akActor, ObjectRe
         String skIdle = CHIM_API.GetArgString(argsJson, "idle")
         Float skSpeedDelta = CHIM_API.GetArgFloat(argsJson, "speed_delta", 0.0)
         Bool skReset = CHIM_API.GetArgBool(argsJson, "reset", False)
-        String skRes = q.ApplySkoomaFx(akActor, skIdle, skSpeedDelta, skReset)
+        Bool skCollapse = CHIM_API.GetArgBool(argsJson, "collapse", False)
+        Bool skRouse = CHIM_API.GetArgBool(argsJson, "rouse", False)
+        String skRes = q.ApplySkoomaFx(akActor, skIdle, skSpeedDelta, skReset, skCollapse, skRouse)
         CHIM_API.CompleteRequest(requestId, "succeeded", skRes)
+        Return
+    EndIf
+
+    ; --- SyncExcitement (internal OSLAroused / OStim excitement sync, v1.0.0) ---
+    If asAction == "SyncExcitement"
+        If q == None
+            CHIM_API.CompleteRequest(requestId, "failed", "bridge quest unavailable")
+            Return
+        EndIf
+        Float excArousal = CHIM_API.GetArgFloat(argsJson, "arousal", 0.0)
+        Float excMult = CHIM_API.GetArgFloat(argsJson, "multiplier", 1.0)
+        String excRes = q.ApplyExcitementSync(akActor, excArousal, excMult)
+        CHIM_API.CompleteRequest(requestId, "succeeded", excRes)
+        Return
+    EndIf
+
+    ; --- Bound-role actions (v1.0.0) ---
+    If asAction == "WorshipMaster"
+        If OActor.GetThreadID(akActor) < 0 && !akActor.IsInCombat() && !CHIM_API.IsAnimationBusy(akActor)
+            Debug.SendAnimationEvent(akActor, "IdlePrayCrouched")
+        EndIf
+        CHIM_API.CompleteRequest(requestId, "succeeded", "worshipping master")
+        Return
+    EndIf
+
+    If asAction == "PoisonMasterFood"
+        String poisonType = CHIM_API.GetArgString(argsJson, "poison_type")
+        If q != None
+            q.EmitModEvent("SHARMAT_ArmSlavePoison", akActor.GetDisplayName() + "@" + poisonType, 0.0)
+        EndIf
+        CHIM_API.CompleteRequest(requestId, "succeeded", "poison trap armed")
+        Return
+    EndIf
+
+    ; --- Hotkey-scene explicit consent (v1.0.0) ---
+    If asAction == "AcceptSex"
+        Int consentTid = OActor.GetThreadID(akActor)
+        If consentTid >= 0 && q != None
+            q.MarkThreadConsented(consentTid)
+            CHIM_API.CompleteRequest(requestId, "succeeded", "consented to active scene")
+        Else
+            CHIM_API.CompleteRequest(requestId, "succeeded", "accepted intimacy")
+        EndIf
         Return
     EndIf
 
@@ -150,12 +210,24 @@ Function OnChimAction(String requestId, String asAction, Actor akActor, ObjectRe
         Return
     EndIf
 
+    String sceneTag = CHIM_API.GetArgString(argsJson, "scene_tag")
+
+    ; --- Solo scene (StartSelfMasturbation, v1.0.0) ---
+    If asAction == "StartSelfMasturbation"
+        Int soloTid = LaunchSoloOStim(akActor, sceneTag)
+        If soloTid >= 0
+            CHIM_API.CompleteRequest(requestId, "succeeded", "started solo thread=" + soloTid)
+        Else
+            CHIM_API.CompleteRequest(requestId, "failed", "OStim could not start solo scene")
+        EndIf
+        Return
+    EndIf
+
     ; --- Resolve partner(s) ---
     String targetName = CHIM_API.GetArgString(argsJson, "target_name")
     If targetName == ""
         targetName = CHIM_API.GetArgString(argsJson, "target")
     EndIf
-    String sceneTag = CHIM_API.GetArgString(argsJson, "scene_tag")
     Bool requireConfirm = CHIM_API.GetArgBool(argsJson, "require_confirm", False)
 
     Actor partner = akTarget as Actor
@@ -247,6 +319,35 @@ EndFunction
 ; OSTIM LAUNCH / SHIFT HELPERS (modeled on AIAgentNSFWSceneEngine.psc)
 ; ============================================================
 
+Int Function LaunchSoloOStim(Actor akActor, String sceneTag) Global
+    If akActor == None || IsProtectedMinor(akActor)
+        Return -1
+    EndIf
+    If OActor.GetThreadID(akActor) >= 0
+        Return -1
+    EndIf
+    Actor[] solo = OActorUtil.ToArray(akActor)
+    String sceneId = PickSceneId(solo, "masturbation", sceneTag, False, "")
+    Int builderId = OThreadBuilder.Create(solo)
+    If builderId < 0
+        Return -1
+    EndIf
+    If sceneId != ""
+        OThreadBuilder.SetStartingAnimation(builderId, sceneId)
+    EndIf
+    If akActor != Game.GetPlayer()
+        OThreadBuilder.NoFurniture(builderId)
+    EndIf
+    Int tid = OThreadBuilder.Start(builderId)
+    If tid >= 0
+        CHIM_SharmatOStimQuest qSolo = Quest.GetQuest("CHIM_SharmatOStimQuest") as CHIM_SharmatOStimQuest
+        If qSolo != None
+            qSolo.RegisterLaunchedThread(tid, solo, sceneId)
+        EndIf
+    EndIf
+    Return tid
+EndFunction
+
 Int Function LaunchOrShiftOStim(Actor[] roster, String actKey, String sceneTag) Global
     Bool chaste = IsChasteAffection(actKey)
 
@@ -276,9 +377,9 @@ Int Function LaunchOrShiftOStim(Actor[] roster, String actKey, String sceneTag) 
         EndIf
     EndIf
 
-    ; Keep initiator order for chaste/service acts; sort sexual scenes through OStim.
+    ; Keep initiator order for chaste/service/vampire-bite acts; sort sexual scenes through OStim.
     Actor[] ordered = roster
-    If !chaste && actKey != "massage"
+    If !chaste && actKey != "massage" && actKey != "bloodfeed"
         ordered = OActorUtil.Sort(roster, OActorUtil.EmptyArray(), -1)
         If ordered.Length != roster.Length
             Return -1
@@ -291,7 +392,7 @@ Int Function LaunchOrShiftOStim(Actor[] roster, String actKey, String sceneTag) 
 
     ; Avoid OStim NPC auto-furniture hard-fail bug: pick bed furniture + matching scene ourselves,
     ; or explicitly pass NoFurniture().
-    If npcOnly && !chaste && actKey != "massage"
+    If npcOnly && !chaste && actKey != "massage" && actKey != "bloodfeed"
         ObjectReference[] cands = OFurniture.FindFurniture(ordered.Length, ordered[0], 1000.0, 96.0)
         Int fi = 0
         While fi < cands.Length && furnRef == None
@@ -424,12 +525,16 @@ String Function ActKeyForAction(String asAction) Global
         Return "hug"
     ElseIf asAction == "HoldHands"
         Return "holdhands"
+    ElseIf asAction == "StartSelfMasturbation"
+        Return "masturbation"
+    ElseIf asAction == "DrinkBlood"
+        Return "bloodfeed"
     EndIf
     Return ""
 EndFunction
 
 Bool Function IsStartAction(String asAction) Global
-    Return asAction == "StartSex" || asAction == "StartThreesome" || asAction == "StartBlowJob" || asAction == "StartAnalSex" || asAction == "StartHandjob" || asAction == "StartTitfuck" || asAction == "StartMassage"
+    Return asAction == "StartSex" || asAction == "StartThreesome" || asAction == "StartBlowJob" || asAction == "StartAnalSex" || asAction == "StartHandjob" || asAction == "StartTitfuck" || asAction == "StartMassage" || asAction == "DrinkBlood"
 EndFunction
 
 Bool Function IsChasteAffection(String actKey) Global
@@ -458,6 +563,8 @@ String Function ActionCsvForAct(String actKey) Global
         Return "handjob"
     ElseIf actKey == "boobjob"
         Return "boobjob"
+    ElseIf actKey == "masturbation"
+        Return "malemasturbation,femalemasturbation"
     EndIf
     Return ""
 EndFunction
@@ -465,6 +572,10 @@ EndFunction
 String Function TagCsvForAct(String actKey) Global
     If actKey == "massage"
         Return "massage,foreplay,sensual"
+    ElseIf actKey == "bloodfeed"
+        Return "vampirebite,vampire,bite,neckkissing,feeding,devour"
+    ElseIf actKey == "masturbation"
+        Return "masturbation,solo"
     ElseIf actKey == "kiss"
         Return "kissing,frenchkissing"
     ElseIf actKey == "hug"

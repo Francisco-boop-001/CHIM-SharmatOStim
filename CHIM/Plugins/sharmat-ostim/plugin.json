@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "description": "Living intimacy & substance system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, uploadable 7k+ scene DB, per-NPC sexual personalities & two-tier kinks with LLM auto-generation, afterglow memory, Fertility Mode Reloaded / FMR NG, and Skooma / Moon Sugar / Sleeping Tree Sap with addiction, withdrawal, and native TTS voice FX.",
     "authors": [
         {
@@ -692,9 +692,29 @@
                 "act_summary": {
                     "type": "string",
                     "description": "Short summary of the active act or tags."
+                },
+                "hotkey_started": {
+                    "type": "boolean",
+                    "description": "True when the scene was started directly via OStim hotkey rather than an LLM action."
+                },
+                "npc_only": {
+                    "type": "boolean",
+                    "description": "True when the scene involves only NPCs without the player."
+                },
+                "excitement_avg": {
+                    "type": "integer",
+                    "description": "Average live OStim excitement across participants (0-100)."
+                },
+                "participants": {
+                    "type": "string",
+                    "description": "Comma-separated participant display names in OStim slot order."
+                },
+                "mouth_busy_names": {
+                    "type": "string",
+                    "description": "Comma-separated display names of participants whose mouths are occupied."
                 }
             },
-            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "roles": ["initiator"],
             "visible_to_npcs": true,
             "lifetime_hours": 4
         },
@@ -716,9 +736,25 @@
                 "tags": {
                     "type": "string",
                     "description": "Comma-separated OStim scene tags."
+                },
+                "npc_only": {
+                    "type": "boolean",
+                    "description": "True when the scene involves only NPCs without the player."
+                },
+                "excitement_avg": {
+                    "type": "integer",
+                    "description": "Average live OStim excitement across participants (0-100)."
+                },
+                "participants": {
+                    "type": "string",
+                    "description": "Comma-separated participant display names in OStim slot order."
+                },
+                "mouth_busy_names": {
+                    "type": "string",
+                    "description": "Comma-separated display names of participants whose mouths are occupied."
                 }
             },
-            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "roles": ["initiator"],
             "visible_to_npcs": true,
             "lifetime_hours": 2
         },
@@ -738,7 +774,7 @@
                     "description": "Human-readable OStim scene name."
                 }
             },
-            "roles": ["actor", "partner"],
+            "roles": ["actor"],
             "visible_to_npcs": true,
             "lifetime_hours": 4
         },
@@ -758,7 +794,7 @@
                     "description": "Last human-readable OStim scene name."
                 }
             },
-            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "roles": ["initiator"],
             "visible_to_npcs": true,
             "lifetime_hours": 6
         },
@@ -790,7 +826,7 @@
                     "description": "Target actor name when present."
                 }
             },
-            "roles": ["actor", "partner"],
+            "roles": ["actor"],
             "visible_to_npcs": true,
             "lifetime_hours": 2
         },
@@ -906,7 +942,7 @@
                     "description": "Killer display name when known."
                 }
             },
-            "roles": ["mother", "killer"],
+            "roles": ["mother"],
             "visible_to_npcs": true,
             "lifetime_hours": 72
         },
@@ -932,9 +968,21 @@
                 "excitement_avg": {
                     "type": "integer",
                     "description": "Average live OStim excitement (0-100)."
+                },
+                "npc_only": {
+                    "type": "boolean",
+                    "description": "True when the scene involves only NPCs without the player."
+                },
+                "participants": {
+                    "type": "string",
+                    "description": "Comma-separated participant display names in OStim slot order."
+                },
+                "mouth_busy_names": {
+                    "type": "string",
+                    "description": "Comma-separated display names of participants whose mouths are occupied."
                 }
             },
-            "roles": ["initiator", "partner", "third", "fourth", "fifth"],
+            "roles": ["initiator"],
             "visible_to_npcs": false,
             "lifetime_hours": 1
         },
@@ -958,7 +1006,7 @@
                     "description": "Optional third NPC name."
                 }
             },
-            "roles": ["initiator", "partner", "third"],
+            "roles": ["initiator", "partner"],
             "visible_to_npcs": true,
             "lifetime_hours": 2
         }

@@ -6,9 +6,21 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v1.0.1 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.1).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.1/Chim4SharmatOStim-v1.0.1.zip). Static checks, Caprica bytecode verification, and **504 unit tests** pass.
+**Release: [v1.0.2 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.2).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.2/Chim4SharmatOStim-v1.0.2.zip). Static checks, Caprica bytecode verification, and **531 unit tests** pass.
 
-*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.1` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.2` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+
+## What is new in v1.0.2
+
+- **Full CHIM 4.0.3 Event Schema & Strict `roles` Compatibility:**
+  - Verified all 13 `event_types` directly against CHIM 4.0.3's `EventTypeDefinition::fromPlugin()` and strict `roles` checks:
+    - Declared `hotkey_started`, `npc_only`, `excitement_avg`, `participants`, and `mouth_busy_names` as scalar fields (`string`/`boolean`/`integer`) on `scene_started`, `scene_changed`, and `scene_pulse`, and switched Papyrus serialization from disallowed JSON arrays to comma-separated strings (`BuildParticipantsCsv`, `BuildMouthBusyCsv`).
+    - Tightened `roles` to guaranteed roles only (`["initiator"]` for scene lifecycle/pulse, `["actor"]` for `actor_orgasm`/`ocum_event`, `["mother"]` for `fertility_tragedy`, `["initiator", "partner"]` for `npc_invite`) so solo/Estrus, 2-actor, and 3–4 actor scenes are never refused (extra roles in `characters_present` are still accepted and stored).
+- **`scene_ended` Teardown Hardening (Updated `.pex`):**
+  - Added `IsValidParticipant(Actor)` checks in `CountValidActors()`/`CompactActors()`, updated `HandleThreadEnd()` to prefer cached `ReadSlotActors(slot)` before live teardown lookup, and initialized `EmitOCumEvent()` arrays inline (`Caprica` 0 errors / 0 warnings, `verify_pex_bytecode.py v1.0.2` passed).
+- **`dialogue.context.sections` Latency Fix:**
+  - Persisted `FertilityLineageReader`'s probe cache in `globalStore()` (600 s TTL + in-memory JSON cache) and deduped `SkoomaTracker::recordClock()` per request, eliminating the ~250–365 ms cross-NTFS `glob()` spike on every dialogue turn (`254.07 ms` → `0.007 ms` on cache hit).
+- **No ESP changes from `v0.1.0`.**
 
 ## What is new in v1.0.1
 

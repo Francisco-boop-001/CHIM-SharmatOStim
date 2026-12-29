@@ -23,11 +23,15 @@ final class FertilityLineageReader
         '/mnt/*/Program Files (x86)/Steam/steamapps/common/*/Data/SKSE/Plugins/FMRNG_Lineage.json',
     ];
 
-    private const CACHE_TTL_SECONDS = 120;
+    public const PROBE_CACHE_KEY = 'fertility_lineage_probe_cache';
+    private const PROBE_TTL_SECONDS = 600;
 
     private ?string $cachedPath = null;
     private string $cachedConfig = '';
     private int $cachedAt = 0;
+
+    /** @var array<string, array{mtime: int, data: array<string, mixed>|null}> */
+    private array $jsonCache = [];
 
     /**
      * @return array{found: bool, path: ?string, royal_mode: bool, child_count: int}
@@ -187,7 +191,7 @@ final class FertilityLineageReader
         return null;
     }
 
-    public function resolvePath(PluginContext $context): ?string
+    public function resolvePath(PluginContext $context, bool $forceProbe = false): ?string
     {
         $configured = '';
         try {
@@ -203,25 +207,51 @@ final class FertilityLineageReader
         }
 
         $now = time();
-        if ($this->cachedConfig === '' && ($now - $this->cachedAt) < self::CACHE_TTL_SECONDS) {
+        if (!$forceProbe && $this->cachedConfig === '' && $this->cachedAt > 0 && ($now - $this->cachedAt) < self::PROBE_TTL_SECONDS) {
             return ($this->cachedPath !== null && is_file($this->cachedPath)) ? $this->cachedPath : null;
+        }
+
+        if (!$forceProbe) {
+            try {
+                $persisted = $context->globalStore()->get(self::PROBE_CACHE_KEY, null);
+                if (is_array($persisted)) {
+                    $checkedAt = (int) ($persisted['checked_at'] ?? 0);
+                    if ($checkedAt > 0 && ($now - $checkedAt) < self::PROBE_TTL_SECONDS) {
+                        $cachedPath = is_string($persisted['path'] ?? null) && $persisted['path'] !== '' ? $persisted['path'] : null;
+                        $this->cachedConfig = '';
+                        $this->cachedAt = $checkedAt;
+                        $this->cachedPath = $cachedPath;
+                        return ($cachedPath !== null && is_file($cachedPath)) ? $cachedPath : null;
+                    }
+                }
+            } catch (Throwable) {
+                // Fall through to probe.
+            }
         }
 
         $this->cachedConfig = '';
         $this->cachedAt = $now;
         $this->cachedPath = null;
 
+        $found = null;
         foreach (self::PROBE_PATTERNS as $pattern) {
             $hits = glob($pattern) ?: [];
             foreach ($hits as $hit) {
                 if (is_file($hit) && is_readable($hit)) {
-                    $this->cachedPath = $hit;
-                    return $hit;
+                    $found = $hit;
+                    break 2;
                 }
             }
         }
 
-        return null;
+        $this->cachedPath = $found;
+        try {
+            $context->globalStore()->set(self::PROBE_CACHE_KEY, ['path' => $found, 'checked_at' => $now]);
+        } catch (Throwable) {
+            // Ignore when globalStore is unavailable.
+        }
+
+        return $found;
     }
 
     public static function windowsToPosix(string $path): string
@@ -237,11 +267,19 @@ final class FertilityLineageReader
      */
     private function readJson(string $path): ?array
     {
+        $mtime = @filemtime($path);
+        $mtimeInt = is_int($mtime) ? $mtime : 0;
+        if (isset($this->jsonCache[$path]) && $this->jsonCache[$path]['mtime'] === $mtimeInt) {
+            return $this->jsonCache[$path]['data'];
+        }
         $raw = @file_get_contents($path);
         if (!is_string($raw) || trim($raw) === '') {
+            $this->jsonCache[$path] = ['mtime' => $mtimeInt, 'data' => null];
             return null;
         }
         $decoded = json_decode(ltrim($raw, "\xEF\xBB\xBF"), true);
-        return is_array($decoded) ? $decoded : null;
+        $data = is_array($decoded) ? $decoded : null;
+        $this->jsonCache[$path] = ['mtime' => $mtimeInt, 'data' => $data];
+        return $data;
     }
 }

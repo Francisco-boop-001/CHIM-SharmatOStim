@@ -23,19 +23,22 @@ final class SkoomaTracker
     private const DEDUPE_GAMETS_WINDOW = 20;
     private const DEDUPE_UNIX_WINDOW = 10;
 
+    private int $lastRecordedGamets = -1;
+
     /**
      * Records the newest observed game clock timestamp.
      * Rewinds cleanly when loading an earlier save with a smaller gamets.
      */
     public function recordClock(PluginContext $context, int $gamets): void
     {
-        if ($gamets <= 0) {
+        if ($gamets <= 0 || $gamets === $this->lastRecordedGamets) {
             return;
         }
         $prev = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
         if ($gamets !== $prev) {
             $context->saveStore()->set(self::GAMETS_KEY, $gamets);
         }
+        $this->lastRecordedGamets = $gamets;
     }
 
     /**
