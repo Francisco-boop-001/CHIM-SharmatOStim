@@ -20,8 +20,10 @@ final class IntimacyProfileStore
     public const TAG_BANKS_KEY = 'kink_tag_banks';
 
     public const SPEAK_STYLES = [
-        'passionate', 'tender', 'teasing', 'dominant', 'submissive',
+        'passionate', 'tender', 'teasing', 'bratty', 'dominant', 'submissive',
         'shy', 'rough', 'stoic', 'playful', 'poetic', 'clinical',
+        'aggressor', 'desperate', 'primal', 'worshipful', 'filthy', 'slutty',
+        'intimate', 'reluctant',
     ];
 
     public const PROFANITY_LEVELS = ['clean', 'mild', 'moderate', 'explicit'];
@@ -93,6 +95,7 @@ final class IntimacyProfileStore
             'spouse_names' => [],
             'privacy_preference' => 'discreet',
             'afterglow_style' => '',
+            'climax_style' => '',
             'sex_prompt' => '',
             'normal_kinks' => [],
             'normal_kinks_threshold' => 40,
@@ -129,7 +132,8 @@ final class IntimacyProfileStore
             $source = 'user';
         }
 
-        $speakStyle = self::pickEnum($raw['speak_style'] ?? null, self::SPEAK_STYLES, $def['speak_style']);
+        $rawStyle = strtolower(trim((string) ($raw['speak_style'] ?? $def['speak_style'])));
+        $speakStyle = (preg_match(SpeakStyleStore::SLUG_PATTERN, $rawStyle) === 1) ? $rawStyle : $def['speak_style'];
         $profanity = self::pickEnum($raw['profanity_level'] ?? null, self::PROFANITY_LEVELS, $def['profanity_level']);
         $orientation = self::pickEnum($raw['orientation'] ?? null, self::ORIENTATIONS, $def['orientation']);
         $relPref = self::pickEnum($raw['relationship_pref'] ?? null, self::RELATIONSHIP_PREFS, $def['relationship_pref']);
@@ -148,6 +152,7 @@ final class IntimacyProfileStore
             'spouse_names' => self::cleanTagList($raw['spouse_names'] ?? [], 10, false),
             'privacy_preference' => $privacy,
             'afterglow_style' => self::cleanText($raw['afterglow_style'] ?? '', 300),
+            'climax_style' => self::cleanText($raw['climax_style'] ?? '', 300),
             'sex_prompt' => self::cleanText($raw['sex_prompt'] ?? '', 1500),
             'normal_kinks' => self::cleanTagList($raw['normal_kinks'] ?? [], 32, true),
             'normal_kinks_threshold' => self::clampInt($raw['normal_kinks_threshold'] ?? 40, 0, 100),

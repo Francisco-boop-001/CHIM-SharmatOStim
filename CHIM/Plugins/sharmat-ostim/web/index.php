@@ -352,6 +352,55 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <span class="so-status" id="np-bank-status" style="margin-top:0;"></span>
       </div>
     </div>
+
+    <div class="so-card">
+      <div class="so-head" style="margin-bottom:8px;">
+        <div>
+          <h3 style="margin:0;">Speak Styles &amp; Climax Cries (20 Built-In + Custom)</h3>
+          <p class="so-note" style="margin:2px 0 0;">Each style drives 4 beats: <strong>in-scene voice</strong>, <strong>own climax cry</strong>, <strong>partner climax reaction</strong> (including when the player climaxes), and <strong>pillow talk</strong>. Edit any built-in style or add your own custom styles.</p>
+        </div>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-sm" id="ss-new-btn">+ New Custom Style</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="ss-reset-all-btn">Reset All</button>
+        </div>
+      </div>
+      <div id="ss-pills" class="so-row" style="gap:6px; margin-bottom:12px;"></div>
+      <div class="so-grid-2">
+        <div class="so-field">
+          <label for="ss-id">Style ID (lowercase slug)</label>
+          <input id="ss-id" class="so-input" type="text" placeholder="e.g. bratty or gothic_noble">
+        </div>
+        <div class="so-field">
+          <label for="ss-label">Display Label</label>
+          <input id="ss-label" class="so-input" type="text" placeholder="e.g. Bratty">
+        </div>
+      </div>
+      <div class="so-field">
+        <label for="ss-desc">Short Description (shown to the LLM profile generator)</label>
+        <input id="ss-desc" class="so-input" type="text" placeholder="1-line summary of this personality">
+      </div>
+      <div class="so-field">
+        <label for="ss-scene">In-Scene Voice</label>
+        <textarea id="ss-scene" class="so-textarea so-textarea-sm"></textarea>
+      </div>
+      <div class="so-field">
+        <label for="ss-climax">Own Climax Cry</label>
+        <textarea id="ss-climax" class="so-textarea so-textarea-sm"></textarea>
+      </div>
+      <div class="so-field">
+        <label for="ss-partner">Partner Climax Reaction (when partner / player climaxes)</label>
+        <textarea id="ss-partner" class="so-textarea so-textarea-sm"></textarea>
+      </div>
+      <div class="so-field">
+        <label for="ss-pillow">Pillow Talk / Afterglow</label>
+        <textarea id="ss-pillow" class="so-textarea so-textarea-sm"></textarea>
+      </div>
+      <div class="so-row">
+        <button type="button" class="so-btn so-btn-primary" id="ss-save-btn">Save Style</button>
+        <button type="button" class="so-btn so-btn-danger" id="ss-del-btn">Reset / Delete</button>
+        <span class="so-status" id="ss-status" style="margin-top:0;"></span>
+      </div>
+    </div>
   </div>
 
   <!-- ==================== TAB 3: FERTILITY & PREGNANCY ==================== -->
@@ -500,6 +549,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         loadGenModelChoices();
         loadNpcProfiles();
         loadTagBanks();
+        loadSpeakStyles();
       } else if (target === 'skooma' && !state.skoomaLoaded) {
         loadSkooma();
       }
@@ -971,6 +1021,109 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     });
     const data = await res.json();
     setStatus('np-bank-status', data.ok ? 'Global kink tag banks saved.' : (data.error || 'Save failed.'), data.ok ? 'ok' : 'err');
+  });
+
+  // ---- Speak Styles & Climax Cries ----
+  let speakStylesCache = [];
+  let activeStyleId = '';
+
+  function fillSpeakStyleForm(s) {
+    activeStyleId = s ? (s.id || '') : '';
+    $('ss-id').value = s ? (s.id || '') : '';
+    $('ss-label').value = s ? (s.label || '') : '';
+    $('ss-desc').value = s ? (s.description || '') : '';
+    $('ss-scene').value = s ? (s.scene_prompt || '') : '';
+    $('ss-climax').value = s ? (s.climax_prompt || '') : '';
+    $('ss-partner').value = s ? (s.partner_climax_prompt || '') : '';
+    $('ss-pillow').value = s ? (s.pillow_talk_prompt || '') : '';
+    $('ss-id').readOnly = !!(s && s.builtin);
+    renderSpeakStylePills();
+  }
+
+  function renderSpeakStylePills() {
+    $('ss-pills').innerHTML = speakStylesCache.map((s) => {
+      const act = s.id === activeStyleId;
+      const cls = act ? 'so-btn so-btn-sm so-btn-primary' : 'so-btn so-btn-sm';
+      const star = s.builtin ? '' : ' *';
+      return `<button type="button" class="${cls}" data-ss-pick="${esc(s.id)}">${esc(s.label || s.id)}${star}</button>`;
+    }).join('');
+  }
+
+  async function loadSpeakStyles(selectId = '') {
+    const res = await fetch(`${API}?action=speak_styles_list`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok || !Array.isArray(data.styles)) return;
+    speakStylesCache = data.styles;
+    const target = speakStylesCache.find((s) => s.id === (selectId || activeStyleId)) || speakStylesCache[0] || null;
+    fillSpeakStyleForm(target);
+  }
+
+  $('ss-pills').addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-ss-pick]');
+    if (!btn) return;
+    const found = speakStylesCache.find((s) => s.id === btn.dataset.ssPick);
+    if (found) fillSpeakStyleForm(found);
+  });
+
+  $('ss-new-btn').addEventListener('click', () => {
+    fillSpeakStyleForm(null);
+    $('ss-id').readOnly = false;
+    $('ss-id').focus();
+    setStatus('ss-status', 'Creating a new custom speak style — fill in ID and beats, then click Save Style.');
+  });
+
+  $('ss-save-btn').addEventListener('click', async () => {
+    const body = {
+      id: $('ss-id').value.trim().toLowerCase(),
+      label: $('ss-label').value.trim(),
+      description: $('ss-desc').value.trim(),
+      scene_prompt: $('ss-scene').value.trim(),
+      climax_prompt: $('ss-climax').value.trim(),
+      partner_climax_prompt: $('ss-partner').value.trim(),
+      pillow_talk_prompt: $('ss-pillow').value.trim(),
+    };
+    const res = await fetch(`${API}?action=speak_style_save`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      setStatus('ss-status', data.error || 'Save failed.', 'err');
+      return;
+    }
+    speakStylesCache = data.styles || speakStylesCache;
+    fillSpeakStyleForm(data.style || body);
+    setStatus('ss-status', `Saved style "${(data.style && data.style.label) || body.id}".`, 'ok');
+  });
+
+  $('ss-del-btn').addEventListener('click', async () => {
+    const id = $('ss-id').value.trim().toLowerCase();
+    if (!id) return;
+    if (!confirm(`Reset built-in override or delete custom style "${id}"?`)) return;
+    const res = await fetch(`${API}?action=speak_style_delete`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      speakStylesCache = data.styles || [];
+      const next = speakStylesCache.find((s) => s.id === id) || speakStylesCache[0] || null;
+      fillSpeakStyleForm(next);
+      setStatus('ss-status', data.deleted ? `Reset/deleted "${id}".` : `"${id}" is already at its built-in default.`, 'ok');
+    } else {
+      setStatus('ss-status', data.error || 'Failed.', 'err');
+    }
+  });
+
+  $('ss-reset-all-btn').addEventListener('click', async () => {
+    if (!confirm('Reset ALL speak styles back to the 20 built-in defaults (removes custom styles)?')) return;
+    const res = await fetch(`${API}?action=speak_styles_reset`, { method: 'POST', credentials: 'same-origin' });
+    const data = await res.json();
+    if (data.ok) {
+      speakStylesCache = data.styles || [];
+      fillSpeakStyleForm(speakStylesCache[0] || null);
+      setStatus('ss-status', 'Reset all speak styles to built-in defaults.', 'ok');
+    }
   });
 
   // ---- Fertility & Pregnancy ----

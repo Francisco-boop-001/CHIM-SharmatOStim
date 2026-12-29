@@ -24,13 +24,17 @@ final class IntimacyProfileGenerator
     /** @var Closure(PluginContext, list<array{role: string, content: string}>, array<string, mixed>): string */
     private Closure $chatFn;
 
+    private SpeakStyleStore $styleStore;
+
     /**
      * @param (callable(PluginContext, list<array{role: string, content: string}>, array<string, mixed>): string)|(callable(PluginContext, list<array{role: string, content: string}>): string)|null $chatFn Optional test double.
      */
     public function __construct(
         private readonly IntimacyProfileStore $store,
         ?callable $chatFn = null,
+        ?SpeakStyleStore $styleStore = null,
     ) {
+        $this->styleStore = $styleStore ?? new SpeakStyleStore();
         if ($chatFn !== null) {
             $closure = Closure::fromCallable($chatFn);
             $this->chatFn = static function (PluginContext $ctx, array $messages, array $options = []) use ($closure): string {
@@ -106,7 +110,8 @@ final class IntimacyProfileGenerator
         $this->markAttempt($context, $characterId, $now);
 
         $tagBanks = $this->store->getTagBanks($context);
-        $messages = self::buildPromptMessages($npc, $factions, $tagBanks);
+        $styles = $this->styleStore->all($context);
+        $messages = self::buildPromptMessages($npc, $factions, $tagBanks, $styles);
 
         try {
             $rawReply = ($this->chatFn)($context, $messages, [
@@ -146,16 +151,26 @@ final class IntimacyProfileGenerator
      * @param array<string, mixed> $npc
      * @param list<string> $factions
      * @param array{normal: list<string>, secret: list<string>} $tagBanks
+     * @param array<string, array<string, mixed>> $styles
      * @return list<array{role: string, content: string}>
      */
-    private static function buildPromptMessages(array $npc, array $factions, array $tagBanks): array
+    private static function buildPromptMessages(array $npc, array $factions, array $tagBanks, array $styles = []): array
     {
-        $system = <<<'TXT'
+        $styleLines = [];
+        foreach ($styles as $id => $s) {
+            $desc = trim((string) ($s['description'] ?? ''));
+            $styleLines[] = "  * {$id}" . ($desc !== '' ? ": {$desc}" : '');
+        }
+        $styleListText = $styleLines !== [] ? implode("\n", $styleLines) : '  * passionate | tender | teasing | bratty | dominant | submissive | shy | rough | stoic | playful | poetic | clinical | aggressor | desperate | primal | worshipful | filthy | slutty | intimate | reluctant';
+
+        $system = <<<TXT
 You are a character designer for an adult Skyrim roleplay simulation.
 Given an NPC's canon/bio details, produce a psychologically believable, distinct intimacy profile as ONE JSON object with NO markdown and NO extra commentary.
 
-Allowed enums:
-- speak_style: passionate | tender | teasing | dominant | submissive | shy | rough | stoic | playful | poetic | clinical
+Allowed speak_style IDs (pick the sharpest, most distinct match for this character):
+{$styleListText}
+
+Other allowed enums:
 - profanity_level: clean | mild | moderate | explicit
 - orientation: straight | gay | bisexual | pansexual | asexual
 - relationship_pref: monogamous | open | polyamorous | casual | devoted
@@ -166,6 +181,7 @@ Required JSON keys:
 {
   "speak_style": "...",
   "speak_style_notes": "1 short sentence on vocal cadence/tone during intimacy",
+  "climax_style": "1 short vivid sentence describing this NPC's unmistakable signature climax cry/reaction",
   "profanity_level": "...",
   "orientation": "...",
   "relationship_pref": "...",

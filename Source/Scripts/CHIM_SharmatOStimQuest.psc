@@ -518,11 +518,21 @@ Function OnOStimActorOrgasm(String eventName, String strArg, Float numArg, Form 
     If orgasmer != Game.GetPlayer() && !CHIM_API.IsMouthBusy(orgasmer) && !orgasmer.IsInCombat()
         If CanRequestOrgasmTurn(orgasmer)
             MarkOrgasmTurn(orgasmer)
-            String detailsJson = "{\"thread_id\":" + tid
+            String detailsJson = "{\"role\":\"self\",\"thread_id\":" + tid
             detailsJson += ",\"scene_id\":\"" + EscapeJson(sceneId)
             detailsJson += "\",\"scene_name\":\"" + EscapeJson(sceneName)
             detailsJson += "\",\"partner\":\"" + EscapeJson(partnerName) + "\"}"
             CHIM_API.RequestTurn(orgasmer, "plugin.sharmat-ostim.actor_orgasm", detailsJson, False)
+        EndIf
+    ElseIf orgasmer == Game.GetPlayer() && partner != None && partner != Game.GetPlayer() && !CHIM_API.IsMouthBusy(partner) && !partner.IsInCombat()
+        If CanRequestOrgasmTurn(partner)
+            MarkOrgasmTurn(partner)
+            String pDetailsJson = "{\"role\":\"partner\",\"thread_id\":" + tid
+            pDetailsJson += ",\"scene_id\":\"" + EscapeJson(sceneId)
+            pDetailsJson += "\",\"scene_name\":\"" + EscapeJson(sceneName)
+            pDetailsJson += "\",\"orgasmer\":\"" + EscapeJson(orgasmer.GetDisplayName())
+            pDetailsJson += "\",\"partner\":\"" + EscapeJson(orgasmer.GetDisplayName()) + "\"}"
+            CHIM_API.RequestTurn(partner, "plugin.sharmat-ostim.actor_orgasm", pDetailsJson, False)
         EndIf
     EndIf
 EndFunction

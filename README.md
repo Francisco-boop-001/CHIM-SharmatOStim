@@ -4,9 +4,20 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.6.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.6.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.6.0/Chim4SharmatOStim-v0.6.0.zip). Static checks, Caprica bytecode verification, and **246 unit tests** pass; live Skyrim verification of `v0.6.0` is still ahead.
+**Release: [v0.7.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.7.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.7.0/Chim4SharmatOStim-v0.7.0.zip). Static checks, Caprica bytecode verification, and **288 unit tests** pass; live Skyrim verification of `v0.7.0` is still ahead.
 
-## What is new in v0.6.0
+## What is new in v0.7.0
+
+- **20 Distinct, Unapologetic Speak Styles (`SpeakStyleStore` + editable UI manager):**
+  - Keeps our original 11 (`passionate`, `tender`, `teasing`, `dominant`, `submissive`, `shy`, `rough`, `stoic`, `playful`, `poetic`, `clinical`) and adds 9 ShARMAT-parity personalities (**`bratty`**, `aggressor`, `desperate`, `primal`, `worshipful`, `filthy`, `slutty` / *Shameless*, `intimate`, `reluctant`) — 100% original writing.
+  - Every style drives **4 distinct beats**: **in-scene voice**, **own climax cry**, **partner climax reaction**, and **pillow talk / afterglow**.
+  - Create custom styles or override any built-in directly inside **NPC Profiles → Speak Styles & Climax Cries** (plus `GET/POST/DELETE speak-styles` REST routes).
+- **Per-NPC `climax_style` & Player-Orgasm Partner Turns:**
+  - Updated `CHIM_SharmatOStimQuest.psc` tags NPC climaxes as `"role":"self"` and fires a rate-limited **`"role":"partner"`** reaction turn when the **player** climaxes (`!IsMouthBusy` & `!IsInCombat`).
+  - Optional **Personal Climax Signature** (`climax_style`) field in each NPC's **Intimacy** tab, also populated by the LLM profile generator (which now sees all 20 built-in + custom style descriptions).
+  - `onTurnRequested()` layers style climax cry + `climax_style` + `bound_climax_*` (when Bound Dynamic) + `profanity_level` directly onto climax turns (`max_words: 30`).
+
+## What is in v0.6.0
 
 - **Formal Stage 3 Skooma Bargain & Bottle-Handover Tracker:**
   - Watches CHIM 4's `items_transferred` physical facts to detect when the player hands over Skooma, Redwater Skooma, or Moon Sugar.
@@ -47,16 +58,16 @@ Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin 
 
 ## Install / upgrade
 
-1. Download **Chim4SharmatOStim-v0.6.0.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.5.x` / `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
+1. Download **Chim4SharmatOStim-v0.7.0.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.6.x` / `v0.5.x` / `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
 2. Keep `CHIM_SharmatOStim.esp` enabled (unchanged, `Skyrim.esm` sole master).
-3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.6.0`). Your existing `7,217` OStim scenes, Fertility state, Intimacy Profiles, and Skooma state stay intact.
+3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.7.0`). Your existing `7,217` OStim scenes, Fertility state, Intimacy Profiles, and Skooma state stay intact.
 4. Open **Server Plugins → ShARMAT OStim Bridge → Open** (**OStim, Profiles, Fertility & Skooma**) and check the new **Skooma & Substances** tab.
 
 Do **not** add `CHIM_API.pex` — CHIM 4 ships its own copy. No third-party scene prose or drug prompts are bundled.
 
 ## Verification status
 
-Offline checks passed: Caprica compile (`0` errors, `0` warnings, `410 ms`), `verify_pex_bytecode.py v0.6.0` PASSED (`0` `CAST <array> None`, `23/23` ModEvents, `10/10` context event types / `11` call sites, `0` `AIAgent` hits), `php -l` (`21/21` clean), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, 24 files), `246/246` PHP unit tests, unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
+Offline checks passed: Caprica compile (`0` errors, `0` warnings, `423 ms`), `verify_pex_bytecode.py v0.7.0` PASSED (`0` `CAST <array> None`, `23/23` ModEvents, `10/10` context event types / `11` call sites, `0` `AIAgent` hits), `php -l` (`22/22` clean), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, 25 files), `288/288` PHP unit tests, unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
 
 Live Skyrim SE + CHIM 4 verification is still ahead.
 

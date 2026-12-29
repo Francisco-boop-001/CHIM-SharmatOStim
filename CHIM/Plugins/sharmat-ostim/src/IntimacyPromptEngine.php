@@ -23,6 +23,8 @@ use Chim\Managers\PluginManager\Api\PluginContext;
 
 final class IntimacyPromptEngine
 {
+    private SpeakStyleStore $styleStore;
+
     public function __construct(
         private readonly SceneStateTracker $sceneTracker,
         private readonly SceneCatalog $sceneCatalog,
@@ -30,7 +32,9 @@ final class IntimacyPromptEngine
         private readonly IntimacyMemory $memory,
         private readonly SentimentGate $sentimentGate,
         private readonly FertilityTracker $fertilityTracker,
+        ?SpeakStyleStore $styleStore = null,
     ) {
+        $this->styleStore = $styleStore ?? new SpeakStyleStore();
     }
 
     /**
@@ -114,10 +118,14 @@ final class IntimacyPromptEngine
         // Intimacy personality, speak style, profanity, unlocked kinks, kink-match cue
         if ($profile !== null) {
             $style = (string) ($profile['speak_style'] ?? 'passionate');
+            $styleRec = $this->styleStore->get($context, $style);
             $styleNotes = trim((string) ($profile['speak_style_notes'] ?? ''));
             $profanity = (string) ($profile['profanity_level'] ?? 'moderate');
             $tone = "Intimate voice: {$style}, profanity: {$profanity}" . ($styleNotes !== '' ? " ({$styleNotes})" : '') . '.';
             $lines[] = $tone;
+            if ($styleRec !== null && trim((string) ($styleRec['scene_prompt'] ?? '')) !== '') {
+                $lines[] = 'Style direction: ' . trim((string) $styleRec['scene_prompt']);
+            }
 
             $sexPrompt = trim((string) ($profile['sex_prompt'] ?? ''));
             if ($sexPrompt !== '') {
@@ -203,8 +211,14 @@ final class IntimacyPromptEngine
                 && ((int) ($mem['last_climax_at'] ?? 0)) > 0;
             $desc = $lastSummary !== '' ? $lastSummary : $lastLabel;
             $line = "Afterglow: You just finished being intimate ({$desc})" . ($climaxed ? ' and you reached climax.' : '.');
-            if ($profile !== null && trim((string) ($profile['afterglow_style'] ?? '')) !== '') {
-                $line .= ' ' . trim((string) $profile['afterglow_style']);
+            if ($profile !== null) {
+                $styleRec = $this->styleStore->get($context, (string) ($profile['speak_style'] ?? 'passionate'));
+                if ($styleRec !== null && trim((string) ($styleRec['pillow_talk_prompt'] ?? '')) !== '') {
+                    $line .= ' ' . trim((string) $styleRec['pillow_talk_prompt']);
+                }
+                if (trim((string) ($profile['afterglow_style'] ?? '')) !== '') {
+                    $line .= ' ' . trim((string) $profile['afterglow_style']);
+                }
             }
             $lines[] = $line;
         }

@@ -54,6 +54,7 @@ final class SharmatOStimPlugin implements PluginInterface
     private IntimacyPromptEngine $promptEngine;
     private SkoomaTracker $skoomaTracker;
     private SkoomaPromptStore $skoomaPrompts;
+    private SpeakStyleStore $styleStore;
 
     /** @var array<string, mixed>|null Active NPC Skooma state correlated within the current dialogue HTTP request for tts.text. */
     private ?array $activeTurnSkoomaState = null;
@@ -71,7 +72,9 @@ final class SharmatOStimPlugin implements PluginInterface
         ?IntimacyPromptEngine $promptEngine = null,
         ?SkoomaTracker $skoomaTracker = null,
         ?SkoomaPromptStore $skoomaPrompts = null,
+        ?SpeakStyleStore $styleStore = null,
     ) {
+        $this->styleStore = $styleStore ?? new SpeakStyleStore();
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
         $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog();
@@ -80,7 +83,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->lineageReader = $lineageReader ?? new FertilityLineageReader();
         $this->profileStore = $profileStore ?? new IntimacyProfileStore();
         $this->intimacyMemory = $intimacyMemory ?? new IntimacyMemory();
-        $this->profileGenerator = $profileGenerator ?? new IntimacyProfileGenerator($this->profileStore);
+        $this->profileGenerator = $profileGenerator ?? new IntimacyProfileGenerator($this->profileStore, null, $this->styleStore);
         $this->promptEngine = $promptEngine ?? new IntimacyPromptEngine(
             $this->sceneTracker,
             $this->sceneCatalog,
@@ -88,6 +91,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->intimacyMemory,
             $this->sentimentGate,
             $this->fertilityTracker,
+            $this->styleStore,
         );
         $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker();
         $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore();
@@ -180,6 +184,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->registerFertilityRoutes($registrar, $context);
         $this->registerProfileRoutes($registrar, $context);
         $this->registerSkoomaRoutes($registrar, $context);
+        $this->registerSpeakStyleRoutes($registrar, $context);
     }
 
     /**
@@ -403,6 +408,38 @@ final class SharmatOStimPlugin implements PluginInterface
                 return new ApiResponse(400, ['ok' => false, 'error' => 'Expected JSON body.']);
             }
             return new ApiResponse(200, ['ok' => true, 'tag_banks' => $this->profileStore->saveTagBanks($context, $body)]);
+        });
+    }
+
+    private function registerSpeakStyleRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'speak-styles', function () use ($context): ApiResponse {
+            return new ApiResponse(200, [
+                'ok' => true,
+                'styles' => array_values($this->styleStore->all($context)),
+            ]);
+        });
+
+        $registrar->route('POST', 'speak-styles', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Request body must be valid JSON.']);
+            }
+            try {
+                $saved = $this->styleStore->saveStyle($context, $body);
+                return new ApiResponse(200, ['ok' => true, 'style' => $saved, 'styles' => array_values($this->styleStore->all($context))]);
+            } catch (\InvalidArgumentException $e) {
+                return new ApiResponse(400, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
+
+        $registrar->route('DELETE', 'speak-styles/{style_id}', function (PluginRoute $route) use ($context): ApiResponse {
+            $sid = trim((string) ($route->parameters['style_id'] ?? ''));
+            if ($sid === '') {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Missing style_id.']);
+            }
+            $deleted = $this->styleStore->deleteStyle($context, $sid);
+            return new ApiResponse($deleted ? 200 : 404, ['ok' => $deleted, 'deleted' => $deleted, 'styles' => array_values($this->styleStore->all($context))]);
         });
     }
 
@@ -801,7 +838,9 @@ final class SharmatOStimPlugin implements PluginInterface
             return $payload->skip('cooldown');
         }
 
+        $role = strtolower(trim((string) ($payload->details['role'] ?? 'self')));
         $partner = is_string($payload->details['partner'] ?? null) ? trim($payload->details['partner']) : '';
+        $orgasmerName = is_string($payload->details['orgasmer'] ?? null) ? trim($payload->details['orgasmer']) : $partner;
         $sceneName = is_string($payload->details['scene_name'] ?? null) ? trim($payload->details['scene_name']) : '';
         $sceneId = is_string($payload->details['scene_id'] ?? null) ? trim($payload->details['scene_id']) : '';
 
@@ -823,9 +862,14 @@ final class SharmatOStimPlugin implements PluginInterface
             }
         }
 
-        $situation = $partner !== ''
-            ? "You just climaxed during an intimate scene with {$partner}"
-            : 'You just climaxed during an intimate scene';
+        if ($role === 'partner') {
+            $who = $orgasmerName !== '' ? $orgasmerName : 'your partner';
+            $situation = "{$who} just climaxed during your intimate scene";
+        } else {
+            $situation = $partner !== ''
+                ? "You just climaxed during an intimate scene with {$partner}"
+                : 'You just climaxed during an intimate scene';
+        }
         if ($detailSummary !== '') {
             $situation .= " ({$detailSummary})";
         } elseif ($sceneName !== '') {
@@ -834,14 +878,55 @@ final class SharmatOStimPlugin implements PluginInterface
             $situation .= '.';
         }
 
+        $profile = ($payload->speakerCharacterId !== null && (bool) $context->setting('intimacy_profiles_enabled'))
+            ? $this->profileStore->get($context, $payload->speakerCharacterId)
+            : null;
+        $styleId = $profile !== null ? (string) ($profile['speak_style'] ?? 'passionate') : 'passionate';
+        $styleRec = $this->styleStore->get($context, $styleId);
+        $profanity = $profile !== null ? (string) ($profile['profanity_level'] ?? 'moderate') : 'moderate';
+        $profCue = match ($profanity) {
+            'clean' => 'Keep language clean without profanity.',
+            'mild' => 'Light earthy phrasing only; minimal profanity.',
+            'explicit' => 'Do not hold back explicit language or profanity.',
+            default => 'Natural adult tone; moderate profanity if it fits.',
+        };
+
+        $parts = [];
+        if ($role === 'partner') {
+            $parts[] = trim((string) ($styleRec['partner_climax_prompt'] ?? 'React breathlessly in character as your partner climaxes.'));
+            if ($profile !== null && trim((string) ($profile['speak_style_notes'] ?? '')) !== '') {
+                $parts[] = 'Voice note: ' . trim((string) $profile['speak_style_notes']);
+            }
+        } else {
+            $parts[] = trim((string) ($styleRec['climax_prompt'] ?? 'Give a brief, natural, in-character climax reaction.'));
+            if ($profile !== null && trim((string) ($profile['climax_style'] ?? '')) !== '') {
+                $parts[] = 'Personal signature: ' . trim((string) $profile['climax_style']);
+            }
+            if ($profile !== null && !empty($profile['is_bound'])) {
+                $vec = $payload->speakerCharacterId !== null
+                    ? $this->sentimentGate->vectorFor($payload->playthroughId, $payload->speakerCharacterId, 0)
+                    : null;
+                $love = max($vec['Love'] ?? 0, $vec['Affection'] ?? 0);
+                $neg = max($vec['Resentment'] ?? 0, $vec['Hate'] ?? 0, $vec['Fear'] ?? 0);
+                $boundCue = $neg >= 50
+                    ? trim((string) ($profile['bound_climax_reluctant'] ?? ''))
+                    : ($love >= 60 ? trim((string) ($profile['bound_climax_eager'] ?? '')) : trim((string) ($profile['bound_climax_neutral'] ?? '')));
+                if ($boundCue !== '') {
+                    $parts[] = 'Dynamic: ' . $boundCue;
+                }
+            }
+        }
+        $parts[] = $profCue;
+        $instruction = implode(' ', array_filter($parts, static fn (string $s): bool => $s !== ''));
+
         $this->sceneTracker->markOrgasmTurn($context, $payload->speakerCharacterId, $nowUnix);
 
         return $payload->speak(
-            'Give a brief, natural, in-character reaction to the moment.',
+            $instruction,
             [
                 'length' => TurnRequestedPayload::SHORT,
                 'situation' => $situation,
-                'max_words' => 25,
+                'max_words' => 30,
             ],
         );
     }

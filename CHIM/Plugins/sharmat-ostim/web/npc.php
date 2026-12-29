@@ -111,6 +111,10 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       <div class="son-field"><label>Afterglow Style</label><input id="son-afterglow" class="son-input" type="text" placeholder="e.g. Lingers close and trades dry jokes"></div>
     </div>
     <div class="son-field">
+      <label>Personal Climax Signature (optional — layered on top of Speak Style's climax cry)</label>
+      <input id="son-climax-style" class="son-input" type="text" placeholder="e.g. Bites back a sharp Nord curse before gasping your name">
+    </div>
+    <div class="son-field">
       <label>Sex Prompt (personality &amp; demeanor during intimate scenes)</label>
       <textarea id="son-sex-prompt" class="son-textarea" placeholder="Describe how this NPC behaves, speaks, and reacts during intimacy..."></textarea>
     </div>
@@ -214,6 +218,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     $('son-spouses').value = (p.spouse_names || []).join(', ');
     $('son-style-notes').value = p.speak_style_notes || '';
     $('son-afterglow').value = p.afterglow_style || '';
+    $('son-climax-style').value = p.climax_style || '';
     $('son-sex-prompt').value = p.sex_prompt || '';
     $('son-norm-input').value = (p.normal_kinks || []).join(', ');
     $('son-norm-thresh').value = p.normal_kinks_threshold ?? 40;
@@ -261,6 +266,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       spouse_names: $('son-spouses').value.split(',').map((s) => s.trim()).filter(Boolean),
       speak_style_notes: $('son-style-notes').value.trim(),
       afterglow_style: $('son-afterglow').value.trim(),
+      climax_style: $('son-climax-style').value.trim(),
       sex_prompt: $('son-sex-prompt').value.trim(),
       normal_kinks: splitTags($('son-norm-input').value),
       normal_kinks_threshold: Number($('son-norm-thresh').value),
@@ -289,7 +295,13 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     const data = await res.json();
     if (!data.ok) { setStatus(data.error || 'Failed to load.', 'err'); return; }
     const e = data.enums || {};
-    fillSelect('son-speak-style', e.speak_styles);
+    if (Array.isArray(data.speak_styles) && data.speak_styles.length) {
+      $('son-speak-style').innerHTML = data.speak_styles.map((s) =>
+        `<option value="${s.id}" title="${(s.description || '').replace(/"/g, '&quot;')}">${s.label || s.id}</option>`
+      ).join('');
+    } else {
+      fillSelect('son-speak-style', e.speak_styles);
+    }
     fillSelect('son-profanity', e.profanity_levels);
     fillSelect('son-orientation', e.orientations);
     fillSelect('son-relpref', e.relationship_prefs);

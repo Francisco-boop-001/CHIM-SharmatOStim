@@ -16,6 +16,7 @@ use SharmatOStim\SceneCatalog;
 use SharmatOStim\SceneImportParser;
 use SharmatOStim\SkoomaPromptStore;
 use SharmatOStim\SkoomaTracker;
+use SharmatOStim\SpeakStyleStore;
 
 $catalog = new SceneCatalog();
 $fertilityTracker = new FertilityTracker();
@@ -23,7 +24,8 @@ $fertilityPrompts = new FertilityPromptStore();
 $lineageReader = new FertilityLineageReader();
 $profileStore = new IntimacyProfileStore();
 $intimacyMemory = new IntimacyMemory();
-$profileGenerator = new IntimacyProfileGenerator($profileStore);
+$styleStore = new SpeakStyleStore();
+$profileGenerator = new IntimacyProfileGenerator($profileStore, null, $styleStore);
 $skoomaTracker = new SkoomaTracker();
 $skoomaPrompts = new SkoomaPromptStore();
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
@@ -139,8 +141,9 @@ try {
             'memory' => $intimacyMemory->findForActor($context, $cid, $name),
             'skooma' => $skoomaTracker->getActorState($context, $cid, $name),
             'tag_banks' => $profileStore->getTagBanks($context),
+            'speak_styles' => array_values($styleStore->all($context)),
             'enums' => [
-                'speak_styles' => IntimacyProfileStore::SPEAK_STYLES,
+                'speak_styles' => $styleStore->ids($context),
                 'profanity_levels' => IntimacyProfileStore::PROFANITY_LEVELS,
                 'orientations' => IntimacyProfileStore::ORIENTATIONS,
                 'relationship_prefs' => IntimacyProfileStore::RELATIONSHIP_PREFS,
@@ -155,6 +158,11 @@ try {
 
     if ($action === 'kink_tags_get' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'tag_banks' => $profileStore->getTagBanks($context)]);
+        return;
+    }
+
+    if ($action === 'speak_styles_list' && $method === 'GET') {
+        $sendJson(200, ['ok' => true, 'styles' => array_values($styleStore->all($context))]);
         return;
     }
 
@@ -399,6 +407,47 @@ try {
             return;
         }
         $sendJson(200, ['ok' => true, 'tag_banks' => $profileStore->saveTagBanks($context, $body)]);
+        return;
+    }
+
+    if ($action === 'speak_style_save' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Expected JSON body.']);
+            return;
+        }
+        try {
+            $saved = $styleStore->saveStyle($context, $body);
+            $sendJson(200, ['ok' => true, 'style' => $saved, 'styles' => array_values($styleStore->all($context))]);
+        } catch (\InvalidArgumentException $e) {
+            $sendJson(400, ['ok' => false, 'error' => $e->getMessage()]);
+        }
+        return;
+    }
+
+    if ($action === 'speak_style_delete' && $method === 'POST') {
+        $raw = (string) $web->request->getBody();
+        if ($raw === '') {
+            $raw = (string) file_get_contents('php://input');
+        }
+        $body = json_decode($raw, true);
+        $sid = is_array($body) ? trim((string) ($body['id'] ?? '')) : '';
+        if ($sid === '') {
+            $sendJson(400, ['ok' => false, 'error' => 'Missing style id.']);
+            return;
+        }
+        $deleted = $styleStore->deleteStyle($context, $sid);
+        $sendJson(200, ['ok' => true, 'deleted' => $deleted, 'styles' => array_values($styleStore->all($context))]);
+        return;
+    }
+
+    if ($action === 'speak_styles_reset' && $method === 'POST') {
+        $styles = $styleStore->resetAll($context);
+        $sendJson(200, ['ok' => true, 'styles' => array_values($styles)]);
         return;
     }
 
