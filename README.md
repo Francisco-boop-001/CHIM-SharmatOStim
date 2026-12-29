@@ -2,9 +2,15 @@
 
 *Living intimacy simulation, sentiment gates, in-scene direction, uploadable scene database, per-NPC sexual personalities & kinks with LLM auto-generation, Fertility Mode Reloaded integration, Skooma & substances with native TTS voice FX, and noticeably fewer stale locks.*
 
+![A candlelit Nordic inn chamber at dusk: on an oak table sit two pewter goblets, a glowing ruby-violet glass skooma bottle, an open leather journal with a crimson ribbon, and a wax seal; beside the hearth, a bearded Nord and a dark-haired companion share a quiet glance beneath a small framed portrait of a deadpan emo llama.](CHIM/Plugins/sharmat-ostim/assets/cover.png)
+
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.7.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.7.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.7.0/Chim4SharmatOStim-v0.7.0.zip). Static checks, Caprica bytecode verification, and **288 unit tests** pass; live Skyrim verification of `v0.7.0` is still ahead.
+**Release: [v0.7.1 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.7.1).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.7.1/Chim4SharmatOStim-v0.7.1.zip). Static checks, Caprica bytecode verification, and **288 unit tests** pass; live Skyrim verification of `v0.7.1` is still ahead.
+
+## What is new in v0.7.1
+
+- **Cover artwork (`assets/cover.png`, `960×540`):** Adds an original, SFW candlelit Nordic illustration matching the rest of the CHIM 4 bridge series, wired into `plugin.json` (`"image": "assets/cover.png"`) for CHIM 4's **Server Plugins** card and embedded at the top of the GitHub README. (No PHP, ESP, or Papyrus behavior changes from `v0.7.0`.)
 
 ## What is new in v0.7.0
 
