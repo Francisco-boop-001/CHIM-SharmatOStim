@@ -296,6 +296,13 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <select id="so-gen-model" class="so-select" style="width:auto; max-width:300px;" title="Profile Generator Model">
             <option value="0">Global Default</option>
           </select>
+          <label for="so-gen-intensity" style="font-size:0.8rem; color:#aab2c8; white-space:nowrap;">Tone Level</label>
+          <select id="so-gen-intensity" class="so-select" style="width:auto; max-width:220px;" title="AI Personality Prompt Intensity (Levels 1–4)">
+            <option value="tame">1 — Tame / Romantic</option>
+            <option value="sensual" selected>2 — Sensual / Natural</option>
+            <option value="explicit">3 — Bold / Explicit</option>
+            <option value="vulgar">4 — Deeply Vulgar / Raw</option>
+          </select>
           <button type="button" class="so-btn so-btn-primary" id="np-batch-btn">Batch Generate Missing</button>
           <button type="button" class="so-btn" id="np-refresh-btn">Refresh</button>
         </div>
@@ -1063,16 +1070,42 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       const sel = $('so-gen-model');
       const rows = (data.connectors && Array.isArray(data.connectors.llm)) ? data.connectors.llm : [];
       let savedVal = 0;
+      let savedIntensity = null;
       for (const sec of (data.sections || [])) {
         for (const s of (sec.settings || [])) {
           if (s.key === 'profile_llm_connector') savedVal = Number(s.value || 0);
+          if (s.key === 'profile_gen_intensity' && s.value) savedIntensity = String(s.value);
         }
       }
       sel.innerHTML = '<option value="0">Global Default</option>'
         + rows.map((r) => `<option value="${Number(r.id)}">${esc(r.label || ('#' + r.id))}</option>`).join('');
       sel.value = String(savedVal);
+      if (savedIntensity) $('so-gen-intensity').value = savedIntensity;
     } catch (_) { /* ignore */ }
   }
+
+  $('so-gen-intensity').addEventListener('change', async (e) => {
+    if (!SETTINGS_API) return;
+    const val = e.target.value || 'sensual';
+    const label = e.target.options[e.target.selectedIndex]?.text || val;
+    setStatus('np-status', 'Saving generator tone level...');
+    try {
+      const res = await fetch(SETTINGS_API, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Chim-Request': 'plugins' },
+        body: JSON.stringify({ profile_gen_intensity: val }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus('np-status', data.error || 'Could not save generator tone level.', 'err');
+        return;
+      }
+      setStatus('np-status', `Generator tone level set to ${label}.`, 'ok');
+    } catch (err) {
+      setStatus('np-status', 'Could not save generator tone level: ' + (err.message || err), 'err');
+    }
+  });
 
   $('so-gen-model').addEventListener('change', async (e) => {
     if (!SETTINGS_API) return;
@@ -1177,13 +1210,16 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     const genBtn = e.target.closest('[data-np-gen]');
     if (genBtn) {
       const cid = Number(genBtn.dataset.npGen);
-      setStatus('np-status', `Generating profile for ${genBtn.dataset.npName}...`);
+      const intensitySel = $('so-gen-intensity');
+      const intensity = intensitySel.value || 'sensual';
+      const intensityLabel = intensitySel.options[intensitySel.selectedIndex]?.text || intensity;
+      setStatus('np-status', `Generating profile for ${genBtn.dataset.npName} (${intensityLabel})...`);
       const res = await fetch(`${API}?action=npc_generate`, {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ character_id: cid, force: true }),
+        body: JSON.stringify({ character_id: cid, force: true, intensity }),
       });
       const data = await res.json();
-      setStatus('np-status', data.ok ? `Generated AI profile for ${genBtn.dataset.npName}.` : `${genBtn.dataset.npName}: ${data.error || data.status}`, data.ok ? 'ok' : 'err');
+      setStatus('np-status', data.ok ? `Generated AI profile for ${genBtn.dataset.npName} (${intensityLabel}).` : `${genBtn.dataset.npName}: ${data.error || data.status}`, data.ok ? 'ok' : 'err');
       loadNpcProfiles();
     }
   });
@@ -1194,16 +1230,19 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       setStatus('np-status', 'No missing profiles in the current list.', 'ok');
       return;
     }
-    if (!confirm(`Generate AI intimacy profiles for ${missing.length} NPC(s) without one? (Minors and manual profiles are always skipped.)`)) return;
+    const intensitySel = $('so-gen-intensity');
+    const intensity = intensitySel.value || 'sensual';
+    const intensityLabel = intensitySel.options[intensitySel.selectedIndex]?.text || intensity;
+    if (!confirm(`Generate AI intimacy profiles at ${intensityLabel} for ${missing.length} NPC(s) without one? (Minors and manual profiles are always skipped.)`)) return;
     $('np-progress-wrap').style.display = 'block';
     let ok = 0, skipped = 0, failed = 0;
     for (let i = 0; i < missing.length; i++) {
       const npc = missing[i];
       $('np-progress-bar').style.width = (((i + 1) / missing.length) * 100) + '%';
-      setStatus('np-status', `Generating ${i + 1}/${missing.length}: ${npc.name}...`);
+      setStatus('np-status', `Generating ${i + 1}/${missing.length} (${intensityLabel}): ${npc.name}...`);
       const res = await fetch(`${API}?action=npc_generate`, {
         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ character_id: npc.character_id, force: false }),
+        body: JSON.stringify({ character_id: npc.character_id, force: false, intensity }),
       });
       const data = await res.json();
       if (data.status === 'generated') ok++;

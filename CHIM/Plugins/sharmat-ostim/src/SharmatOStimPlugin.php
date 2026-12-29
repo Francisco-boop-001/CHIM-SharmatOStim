@@ -529,7 +529,9 @@ final class SharmatOStimPlugin implements PluginInterface
             $cid = (int) ($route->parameters['character_id'] ?? 0);
             $body = $route->json() ?? [];
             $force = (bool) ($body['force'] ?? false);
-            $res = $this->profileGenerator->generate($context, $cid, force: $force);
+            $rawInt = $body['intensity'] ?? null;
+            $intensity = (is_string($rawInt) || is_int($rawInt)) ? (string) $rawInt : null;
+            $res = $this->profileGenerator->generate($context, $cid, force: $force, intensity: $intensity);
             return new ApiResponse($res['ok'] ? 200 : 400, $res);
         });
 
@@ -1553,7 +1555,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $registrar->route('GET', 'customizations/export', function () use ($context): ApiResponse {
             return new ApiResponse(200, [
                 'ok' => true,
-                'version' => '1.0.0',
+                'version' => '1.0.1',
                 'exported_at' => gmdate('c'),
                 'prompt_overrides' => $this->promptRegistry->getOverrides($context),
                 'tuning_overrides' => $this->tuningStore->getOverrides($context),

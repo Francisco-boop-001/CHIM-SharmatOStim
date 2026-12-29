@@ -160,6 +160,8 @@ try {
             'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile ?? [], null, false, $window, 0, $tuningStore->getAll($context)),
             'tag_banks' => $profileStore->getTagBanks($context),
             'speak_styles' => array_values($styleStore->all($context)),
+            'generator_intensity' => IntimacyProfileGenerator::resolveIntensity($context),
+            'intensity_levels' => array_values(IntimacyProfileGenerator::INTENSITY_META),
             'enums' => [
                 'speak_styles' => $styleStore->ids($context),
                 'profanity_levels' => IntimacyProfileStore::PROFANITY_LEVELS,
@@ -245,7 +247,7 @@ try {
     if ($action === 'export_customizations' && $method === 'GET') {
         $bundle = [
             'format' => 'sharmat-ostim-customizations',
-            'version' => '1.0.0',
+            'version' => '1.0.1',
             'exported_at' => gmdate('c'),
             'prompt_overrides' => $promptRegistry->getOverrides($context),
             'tuning_overrides' => $tuningStore->getOverrides($context),
@@ -278,7 +280,7 @@ try {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="sharmat-ostim-history.json"');
         header('Cache-Control: no-store');
-        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.0', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.1', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         return;
     }
 
@@ -503,11 +505,13 @@ try {
         $body = json_decode($raw, true);
         $cid = is_array($body) ? (int) ($body['character_id'] ?? 0) : 0;
         $force = is_array($body) ? (bool) ($body['force'] ?? false) : false;
+        $rawInt = is_array($body) ? ($body['intensity'] ?? null) : null;
+        $intensity = (is_string($rawInt) || is_int($rawInt)) ? (string) $rawInt : null;
         if ($cid <= 0) {
             $sendJson(400, ['ok' => false, 'error' => 'Invalid character_id.']);
             return;
         }
-        $res = $profileGenerator->generate($context, $cid, force: $force);
+        $res = $profileGenerator->generate($context, $cid, force: $force, intensity: $intensity);
         $sendJson($res['ok'] ? 200 : 400, $res);
         return;
     }

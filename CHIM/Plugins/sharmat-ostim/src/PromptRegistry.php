@@ -84,6 +84,9 @@ Required JSON keys:
 }
 
 Ground every detail in the character's personality, background, occupation, and pride. Do NOT make every character identical, overly eager, or submissive.
+
+Selected Tone Level ({intensity_level}/4 — {intensity_label}):
+{intensity_guidance}
 TXT;
 
         return [
@@ -512,9 +515,41 @@ TXT;
                 'category' => 'generator',
                 'label' => 'Profile Generator System Prompt',
                 'description' => 'System prompt fed to the LLM when auto-generating NPC intimacy profiles. Keep the JSON keys intact so parsing succeeds.',
-                'placeholders' => ['styles', 'profanity_levels', 'orientations', 'rel_prefs', 'spousal_statuses', 'privacy_prefs'],
+                'placeholders' => ['styles', 'profanity_levels', 'orientations', 'rel_prefs', 'spousal_statuses', 'privacy_prefs', 'intensity_level', 'intensity_label', 'intensity_guidance'],
                 'default' => $genDefault,
                 'max_len' => 6000,
+            ],
+            'profile_gen_level_1' => [
+                'category' => 'generator',
+                'label' => 'Generator Level 1 — Tame / Romantic',
+                'description' => 'Tone instructions injected when Profile Generator Intensity is set to 1 (tame).',
+                'placeholders' => [],
+                'default' => 'Write in a romantic, emotionally grounded, tender register. Prefer profanity_level "clean" or "mild". Keep sex_prompt, climax_style, and afterglow_style affectionate and suggestive without graphic or crude wording. Choose softer, connection-driven preferences and realistic boundaries.',
+                'max_len' => 1200,
+            ],
+            'profile_gen_level_2' => [
+                'category' => 'generator',
+                'label' => 'Generator Level 2 — Sensual / Natural',
+                'description' => 'Tone instructions injected when Profile Generator Intensity is set to 2 (sensual).',
+                'placeholders' => [],
+                'default' => 'Write with natural, grounded adult passion and chemistry. Prefer profanity_level "mild" or "moderate". Make sex_prompt, climax_style, and afterglow_style evocative and sensual with realistic kinks and believable emotional nuance, without gratuitous crudeness.',
+                'max_len' => 1200,
+            ],
+            'profile_gen_level_3' => [
+                'category' => 'generator',
+                'label' => 'Generator Level 3 — Bold / Explicit',
+                'description' => 'Tone instructions injected when Profile Generator Intensity is set to 3 (explicit).',
+                'placeholders' => [],
+                'default' => 'Write with direct, candid, vividly explicit adult passion. Prefer profanity_level "moderate" or "explicit". Use uninhibited physical detail, sharper kinks, and unabashedly explicit sex_prompt and climax_style true to the character\'s voice and pride.',
+                'max_len' => 1200,
+            ],
+            'profile_gen_level_4' => [
+                'category' => 'generator',
+                'label' => 'Generator Level 4 — Deeply Vulgar / Raw',
+                'description' => 'Tone instructions injected when Profile Generator Intensity is set to 4 (vulgar).',
+                'placeholders' => [],
+                'default' => 'Write with raw, filthy, unapologetically crude, visceral adult intensity. Favor profanity_level "explicit", unfiltered dirty-talk cadence, intense or taboo kinks, and unrestrained sex_prompt and climax_style — while keeping the NPC\'s distinct psychology, pride, and adult consent boundaries intact.',
+                'max_len' => 1200,
             ],
         ];
     }

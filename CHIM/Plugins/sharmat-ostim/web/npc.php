@@ -77,6 +77,12 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       <select id="son-gen-model" class="son-select" style="width:auto; max-width:240px;" title="Profile Generator Model">
         <option value="0">Global Default</option>
       </select>
+      <select id="son-gen-intensity" class="son-select" style="width:auto; max-width:210px;" title="AI Personality Prompt Intensity (Levels 1–4)">
+        <option value="tame">1 — Tame / Romantic</option>
+        <option value="sensual" selected>2 — Sensual / Natural</option>
+        <option value="explicit">3 — Bold / Explicit</option>
+        <option value="vulgar">4 — Deeply Vulgar / Raw</option>
+      </select>
       <button type="button" class="son-btn son-btn-ai" id="son-gen-btn">Generate with AI</button>
       <button type="button" class="son-btn son-btn-primary" id="son-save-btn">Save Profile</button>
       <button type="button" class="son-btn son-btn-danger" id="son-del-btn">Clear</button>
@@ -333,6 +339,9 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     tagBanks = data.tag_banks || { normal: [], secret: [] };
     hardLimitBank = e.hard_limits || [];
 
+    if (data.generator_intensity) {
+      $('son-gen-intensity').value = data.generator_intensity;
+    }
     const npc = data.npc || {};
     $('son-name').textContent = npc.name || ('Character #' + CID);
     $('son-meta').textContent = [npc.race, npc.gender, npc.occupation].filter(Boolean).join(' · ');
@@ -400,16 +409,19 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
   });
 
   $('son-gen-btn').addEventListener('click', async () => {
-    setStatus('Generating intimacy profile with LLM...');
+    const intensitySel = $('son-gen-intensity');
+    const intensity = intensitySel.value || 'sensual';
+    const intensityLabel = intensitySel.options[intensitySel.selectedIndex]?.text || intensity;
+    setStatus(`Generating intimacy profile (${intensityLabel}) with LLM...`);
     const res = await fetch(`${API}?action=npc_generate`, {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ character_id: CID, force: true }),
+      body: JSON.stringify({ character_id: CID, force: true, intensity }),
     });
     const data = await res.json();
     if (!data.ok) { setStatus(data.error || 'Generation failed.', 'err'); return; }
     updateBadge('ai');
     applyProfile(data.profile);
-    setStatus('Generated AI profile. Edit anything and click Save Profile to lock it as User Input.', 'ok');
+    setStatus(`Generated AI profile (${intensityLabel}). Edit anything and click Save Profile to lock it as User Input.`, 'ok');
   });
 
   $('son-del-btn').addEventListener('click', async () => {
@@ -464,16 +476,39 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       const sel = $('son-gen-model');
       const rows = (data.connectors && Array.isArray(data.connectors.llm)) ? data.connectors.llm : [];
       let savedVal = 0;
+      let savedIntensity = null;
       for (const sec of (data.sections || [])) {
         for (const s of (sec.settings || [])) {
           if (s.key === 'profile_llm_connector') savedVal = Number(s.value || 0);
+          if (s.key === 'profile_gen_intensity' && s.value) savedIntensity = String(s.value);
         }
       }
       sel.innerHTML = '<option value="0">Global Default</option>'
         + rows.map((r) => `<option value="${Number(r.id)}">${String(r.label || ('#' + r.id)).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}</option>`).join('');
       sel.value = String(savedVal);
+      if (savedIntensity) $('son-gen-intensity').value = savedIntensity;
     } catch (_) { /* ignore */ }
   }
+
+  $('son-gen-intensity').addEventListener('change', async (e) => {
+    if (!SETTINGS_API) return;
+    const val = e.target.value || 'sensual';
+    const label = e.target.options[e.target.selectedIndex]?.text || val;
+    setStatus('Saving generator tone level...');
+    try {
+      const res = await fetch(SETTINGS_API, {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Chim-Request': 'plugins' },
+        body: JSON.stringify({ profile_gen_intensity: val }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setStatus(data.error || 'Could not save generator tone level.', 'err'); return; }
+      setStatus(`Generator tone level set to ${label}.`, 'ok');
+    } catch (err) {
+      setStatus('Could not save generator tone level: ' + (err.message || err), 'err');
+    }
+  });
 
   $('son-gen-model').addEventListener('change', async (e) => {
     if (!SETTINGS_API) return;

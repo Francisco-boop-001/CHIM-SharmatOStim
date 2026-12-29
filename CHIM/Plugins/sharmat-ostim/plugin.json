@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "description": "Living intimacy & substance system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, uploadable 7k+ scene DB, per-NPC sexual personalities & two-tier kinks with LLM auto-generation, afterglow memory, Fertility Mode Reloaded / FMR NG, and Skooma / Moon Sugar / Sleeping Tree Sap with addiction, withdrawal, and native TTS voice FX.",
     "authors": [
         {
@@ -217,6 +217,25 @@
             "default": 0,
             "label": "Profile Generator Model",
             "description": "Chat model used to auto-generate NPC intimacy profiles. Leave on Global Default or pick a fast non-thinking JSON model.",
+            "group": "Intimacy Profiles"
+        },
+        "profile_gen_intensity": {
+            "type": "enum",
+            "default": "sensual",
+            "options": [
+                "tame",
+                "sensual",
+                "explicit",
+                "vulgar"
+            ],
+            "option_labels": {
+                "tame": "1 — Tame / Romantic",
+                "sensual": "2 — Sensual / Natural",
+                "explicit": "3 — Bold / Explicit",
+                "vulgar": "4 — Deeply Vulgar / Raw"
+            },
+            "label": "Profile Generator Intensity",
+            "description": "Tone level (1-4) used when AI generates or regenerates NPC intimacy personalities (sex_prompt, kinks, profanity, climax style).",
             "group": "Intimacy Profiles"
         },
         "afterglow_window_seconds": {

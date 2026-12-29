@@ -6,9 +6,22 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v1.0.0 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.0/Chim4SharmatOStim-v1.0.0.zip). Static checks, Caprica bytecode verification, and **471 unit tests** pass.
+**Release: [v1.0.1 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.1).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.1/Chim4SharmatOStim-v1.0.1.zip). Static checks, Caprica bytecode verification, and **504 unit tests** pass.
 
-*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.0` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.1` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+
+## What is new in v1.0.1
+
+- **4-Level AI Personality Generator Tone Selector:**
+  - Brings back ShARMAT's 4-tier personality tone control when generating or regenerating NPC intimacy profiles (`sex_prompt`, kinks, `profanity_level`, `climax_style`, and `afterglow_style`):
+    1. **`1 — Tame / Romantic`** (`tame`)
+    2. **`2 — Sensual / Natural`** (`sensual`, default)
+    3. **`3 — Bold / Explicit`** (`explicit`)
+    4. **`4 — Deeply Vulgar / Raw`** (`vulgar`)
+  - Available in **Settings** (`profile_gen_intensity`), each NPC's **Intimacy** tab, and the **NPC Profiles** tab (live-synced via `SETTINGS_API` and passed to both single-NPC **AI Gen** and **Batch Generate Missing**).
+  - Forwarded through the REST API (`POST npcs/{character_id}/generate` & `web/api.php?action=npc_generate`), with all 4 tone prompt templates editable inside **Prompts & Tuning → AI Profile Generator** (`profile_gen_level_1`..`profile_gen_level_4`).
+  - Custom `profile_generator_system` overrides that omit `{intensity_guidance}` still append the active level's guidance automatically.
+- **No ESP or Papyrus changes from `v1.0.0`.**
 
 ## What is new in v1.0.0
 

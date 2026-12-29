@@ -21,6 +21,52 @@ final class IntimacyProfileGenerator
     private const COOLDOWNS_KEY = 'profile_gen_cooldowns';
     private const RETRY_BACKOFF_SECONDS = 600;
 
+    public const INTENSITY_LEVELS = ['tame', 'sensual', 'explicit', 'vulgar'];
+
+    /** @var array<string, array{id: string, level: int, label: string, prompt_key: string}> */
+    public const INTENSITY_META = [
+        'tame' => ['id' => 'tame', 'level' => 1, 'label' => 'Tame / Romantic', 'prompt_key' => 'profile_gen_level_1'],
+        'sensual' => ['id' => 'sensual', 'level' => 2, 'label' => 'Sensual / Natural', 'prompt_key' => 'profile_gen_level_2'],
+        'explicit' => ['id' => 'explicit', 'level' => 3, 'label' => 'Bold / Explicit', 'prompt_key' => 'profile_gen_level_3'],
+        'vulgar' => ['id' => 'vulgar', 'level' => 4, 'label' => 'Deeply Vulgar / Raw', 'prompt_key' => 'profile_gen_level_4'],
+    ];
+
+    public static function normalizeIntensity(mixed $raw, string $fallback = 'sensual'): string
+    {
+        if (is_int($raw) || (is_string($raw) && ctype_digit(trim($raw)))) {
+            return match ((int) trim((string) $raw)) {
+                1 => 'tame',
+                2 => 'sensual',
+                3 => 'explicit',
+                4 => 'vulgar',
+                default => $fallback,
+            };
+        }
+        if (!is_string($raw)) {
+            return $fallback;
+        }
+        $norm = strtolower(trim(str_replace(['-', ' '], '_', $raw)));
+        return match ($norm) {
+            'tame', 'romantic', 'clean', 'soft' => 'tame',
+            'sensual', 'natural', 'mild', 'moderate', 'normal' => 'sensual',
+            'explicit', 'bold', 'intense' => 'explicit',
+            'vulgar', 'deeply_vulgar', 'raw', 'filthy' => 'vulgar',
+            default => $fallback,
+        };
+    }
+
+    public static function resolveIntensity(PluginContext $context, mixed $override = null): string
+    {
+        if ($override !== null && trim((string) $override) !== '') {
+            return self::normalizeIntensity($override);
+        }
+        try {
+            return self::normalizeIntensity($context->setting('profile_gen_intensity'));
+        } catch (Throwable) {
+            return 'sensual';
+        }
+    }
+
     /** @var Closure(PluginContext, list<array{role: string, content: string}>, array<string, mixed>): string */
     private Closure $chatFn;
 
@@ -59,7 +105,7 @@ final class IntimacyProfileGenerator
      * Generates and persists an intimacy profile for one adult NPC.
      *
      * @param array<string, mixed>|null $npcInfoOverride Optional NPC info array (used in unit tests).
-     * @return array{ok: bool, status: string, profile: ?array<string, mixed>, error: ?string}
+     * @return array{ok: bool, status: string, profile: ?array<string, mixed>, error: ?string, intensity?: string}
      */
     public function generate(
         PluginContext $context,
@@ -67,18 +113,20 @@ final class IntimacyProfileGenerator
         bool $force = false,
         ?array $npcInfoOverride = null,
         int $nowUnix = 0,
+        ?string $intensity = null,
     ): array {
         if ($characterId <= 0) {
             return ['ok' => false, 'status' => 'invalid_id', 'profile' => null, 'error' => 'Invalid character ID.'];
         }
 
         $now = $nowUnix > 0 ? $nowUnix : time();
+        $resolvedIntensity = self::resolveIntensity($context, $intensity);
         $existing = $this->store->get($context, $characterId);
         if (!$force && $existing !== null) {
-            return ['ok' => true, 'status' => 'exists', 'profile' => $existing, 'error' => null];
+            return ['ok' => true, 'status' => 'exists', 'profile' => $existing, 'error' => null, 'intensity' => $resolvedIntensity];
         }
         if ($existing !== null && ($existing['source'] ?? '') === 'user' && !$force) {
-            return ['ok' => true, 'status' => 'protected_user', 'profile' => $existing, 'error' => null];
+            return ['ok' => true, 'status' => 'protected_user', 'profile' => $existing, 'error' => null, 'intensity' => $resolvedIntensity];
         }
 
         $npc = $npcInfoOverride;
@@ -93,28 +141,28 @@ final class IntimacyProfileGenerator
                     );
                 }
             } catch (Throwable $e) {
-                return ['ok' => false, 'status' => 'npc_lookup_failed', 'profile' => null, 'error' => $e->getMessage()];
+                return ['ok' => false, 'status' => 'npc_lookup_failed', 'profile' => null, 'error' => $e->getMessage(), 'intensity' => $resolvedIntensity];
             }
         }
 
         if ($npc === null) {
-            return ['ok' => false, 'status' => 'not_found', 'profile' => null, 'error' => 'NPC not found.'];
+            return ['ok' => false, 'status' => 'not_found', 'profile' => null, 'error' => 'NPC not found.', 'intensity' => $resolvedIntensity];
         }
 
         $name = trim((string) ($npc['name'] ?? ''));
         if (($npc['isChild'] ?? false) === true || SentimentGate::isProtectedMinorName($name)) {
-            return ['ok' => false, 'status' => 'blocked_minor', 'profile' => null, 'error' => 'Protected minor NPCs cannot receive intimacy profiles.'];
+            return ['ok' => false, 'status' => 'blocked_minor', 'profile' => null, 'error' => 'Protected minor NPCs cannot receive intimacy profiles.', 'intensity' => $resolvedIntensity];
         }
 
         // Backoff failed automatic attempts so we never hammer the LLM on every dialogue line.
         if (!$force && $this->isOnCooldown($context, $characterId, $now)) {
-            return ['ok' => false, 'status' => 'cooldown', 'profile' => null, 'error' => 'Recent generation attempt is cooling down.'];
+            return ['ok' => false, 'status' => 'cooldown', 'profile' => null, 'error' => 'Recent generation attempt is cooling down.', 'intensity' => $resolvedIntensity];
         }
         $this->markAttempt($context, $characterId, $now);
 
         $tagBanks = $this->store->getTagBanks($context);
         $styles = $this->styleStore->all($context);
-        $messages = $this->buildPromptMessages($context, $npc, $factions, $tagBanks, $styles);
+        $messages = $this->buildPromptMessages($context, $npc, $factions, $tagBanks, $styles, $resolvedIntensity);
 
         try {
             $rawReply = ($this->chatFn)($context, $messages, [
@@ -144,19 +192,12 @@ final class IntimacyProfileGenerator
             }
             $decoded['source'] = 'ai';
             $saved = $this->store->save($context, $characterId, $decoded, forceOverwriteUser: $force, nowUnix: $now);
-            return ['ok' => true, 'status' => 'generated', 'profile' => $saved, 'error' => null];
+            return ['ok' => true, 'status' => 'generated', 'profile' => $saved, 'error' => null, 'intensity' => $resolvedIntensity];
         } catch (Throwable $e) {
-            return ['ok' => false, 'status' => 'llm_failed', 'profile' => null, 'error' => $e->getMessage()];
+            return ['ok' => false, 'status' => 'llm_failed', 'profile' => null, 'error' => $e->getMessage(), 'intensity' => $resolvedIntensity];
         }
     }
 
-    /**
-     * @param array<string, mixed> $npc
-     * @param list<string> $factions
-     * @param array{normal: list<string>, secret: list<string>} $tagBanks
-     * @param array<string, array<string, mixed>> $styles
-     * @return list<array{role: string, content: string}>
-     */
     /**
      * Public helper so unit tests can inspect the rendered generator system prompt.
      *
@@ -166,8 +207,18 @@ final class IntimacyProfileGenerator
      * @param array<string, array<string, mixed>> $styles
      * @return list<array{role: string, content: string}>
      */
-    public function buildPromptMessages(PluginContext $context, array $npc, array $factions, array $tagBanks, array $styles = []): array
-    {
+    public function buildPromptMessages(
+        PluginContext $context,
+        array $npc,
+        array $factions,
+        array $tagBanks,
+        array $styles = [],
+        ?string $intensity = null,
+    ): array {
+        $resolved = self::resolveIntensity($context, $intensity);
+        $meta = self::INTENSITY_META[$resolved];
+        $guidance = trim($this->prompts->get($context, $meta['prompt_key']));
+
         $styleLines = [];
         foreach ($styles as $id => $s) {
             $desc = trim((string) ($s['description'] ?? ''));
@@ -182,7 +233,13 @@ final class IntimacyProfileGenerator
             'rel_prefs' => implode(' | ', IntimacyProfileStore::RELATIONSHIP_PREFS),
             'spousal_statuses' => implode(' | ', IntimacyProfileStore::SPOUSAL_STATUSES),
             'privacy_prefs' => implode(' | ', IntimacyProfileStore::PRIVACY_PREFS),
+            'intensity_level' => (string) $meta['level'],
+            'intensity_label' => $meta['label'],
+            'intensity_guidance' => $guidance,
         ]);
+        if ($guidance !== '' && !str_contains($system, $guidance)) {
+            $system .= "\n\nSelected Tone Level ({$meta['level']}/4 — {$meta['label']}):\n{$guidance}";
+        }
 
         $dossier = [
             'name' => (string) ($npc['name'] ?? ''),
