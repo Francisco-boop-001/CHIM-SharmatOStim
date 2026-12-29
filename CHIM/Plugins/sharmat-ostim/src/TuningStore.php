@@ -102,6 +102,14 @@ final class TuningStore
             'RefuseSex' => ['RefuseSex', 'Offer in-character refusal action without starting a scene.'],
             'GiveFreeService' => ['GiveFreeService', 'Offer one-session fee waiver action for affectionate workers.'],
             'QuitProstitution' => ['QuitProstitution', 'Offer permanent exit-from-paid-work action for devoted partners.'],
+            'StartSelfMasturbation' => ['StartSelfMasturbation', 'Offer solo OStim scene initiation action.'],
+            'DrinkBlood' => ['DrinkBlood', 'Offer vampire-only blood-feeding scene action.'],
+            'AcceptSex' => ['AcceptSex', 'Offer explicit consent action for hotkey-started scenes.'],
+            'WorshipMaster' => ['WorshipMaster', 'Offer bound kneeling devotion action.'],
+            'AskForFreedom' => ['AskForFreedom', 'Offer bound ask-for-freedom action.'],
+            'AcceptFreedom' => ['AcceptFreedom', 'Offer bound accept-freedom release action.'],
+            'PoisonMasterFood' => ['PoisonMasterFood', 'Offer opt-in resentful bound food-poisoning trap action.'],
+            'AgreeToGoTraining' => ['AgreeToGoTraining', 'Offer non-sexual FMR NG grown-child training send-off action.'],
         ];
 
         $schema = [];
@@ -304,10 +312,13 @@ final class TuningStore
         // Turn Word Caps (6 keys)
         $turns = [
             'max_words_orgasm' => ['Orgasm Reaction Max Words', 'Word cap for self and partner climax reaction turns.', 30, 8, 60, 'words'],
-            'max_words_scene_change' => ['Position Change Max Words', 'Word cap for proactive OStim position-change reactions.', 24, 8, 120, 'words'],
-            'max_words_pillow_talk' => ['Pillow Talk Max Words', 'Word cap for automatic post-scene pillow-talk openers.', 28, 8, 120, 'words'],
+            'max_words_scene_change' => ['Position Change Max Words', 'Word cap for proactive OStim position-change reactions.', 24, 8, 60, 'words'],
+            'max_words_scene_start' => ['Scene Start Max Words', 'Word cap for proactive OStim scene-start openers.', 24, 8, 60, 'words'],
+            'max_words_mid_scene' => ['Mid-Scene Beat Max Words', 'Word cap for timed mid-scene excitement reaction beats.', 18, 8, 60, 'words'],
+            'max_words_npc_invite' => ['NPC-to-NPC Invite Max Words', 'Word cap for autonomous NPC-to-NPC invite lines.', 26, 8, 60, 'words'],
+            'max_words_pillow_talk' => ['Pillow Talk Max Words', 'Word cap for automatic post-scene pillow-talk openers.', 28, 8, 60, 'words'],
             'max_words_fertility' => ['Fertility Turn Max Words', 'Word cap for urgent labor, baby-stress, and loss reaction turns.', 30, 8, 60, 'words'],
-            'max_words_skooma_bark' => ['Skooma Bark Max Words', 'Word cap for unprompted Skooma craving, owed, and stiffed barks.', 28, 8, 120, 'words'],
+            'max_words_skooma_bark' => ['Skooma Bark Max Words', 'Word cap for unprompted Skooma craving, owed, and stiffed barks.', 28, 8, 60, 'words'],
             'max_words_failed_action' => ['Failed Action Max Words', 'Word cap for in-character follow-ups when an action fails to start.', 30, 8, 60, 'words'],
         ];
         foreach ($turns as $key => [$lbl, $desc, $def, $min, $max, $unit]) {
@@ -322,6 +333,104 @@ final class TuningStore
                 'unit' => $unit,
             ];
         }
+
+        // v1.0.0 live excitement, proactive scene beats, hotkey consent, NPC invites, bound & Sap collapse
+        $schema['enable_excitement_sync'] = [
+            'category' => 'arousal_tuning',
+            'label' => 'Sync Live OStim / OSLA Excitement',
+            'description' => 'Push arousal floors to OStim/OSLAroused and mirror live scene excitement back into ArousalTracker.',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['sap_collapse_enabled'] = [
+            'category' => 'arousal_tuning',
+            'label' => 'Sleeping Tree Sap Collapse',
+            'description' => 'Trigger collapse stupor on a second Sleeping Tree Sap dose (auto-rouses after sap_collapse_hours).',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['sap_collapse_hours'] = [
+            'category' => 'arousal_tuning',
+            'label' => 'Sap Collapse Duration',
+            'description' => 'In-game hours before a collapsed Sleeping Tree Sap actor rouses automatically.',
+            'type' => 'int',
+            'default' => 2,
+            'min' => 1,
+            'max' => 24,
+            'unit' => 'hrs',
+        ];
+        $schema['enable_scene_start_turns'] = [
+            'category' => 'action_toggles',
+            'label' => 'Proactive Scene Start Opener',
+            'description' => 'Fire a short opening line when an OStim scene begins.',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['enable_mid_scene_beats'] = [
+            'category' => 'action_toggles',
+            'label' => 'Timed Mid-Scene Reaction Beats',
+            'description' => 'Fire excitement-scaled mid-scene reactions on scene_pulse ticks (skips mouth_busy actors).',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['mid_scene_beat_cooldown_sec'] = [
+            'category' => 'action_toggles',
+            'label' => 'Mid-Scene Beat Cooldown',
+            'description' => 'Minimum real seconds between timed mid-scene reaction beats per NPC.',
+            'type' => 'int',
+            'default' => 35,
+            'min' => 15,
+            'max' => 180,
+            'unit' => 'sec',
+        ];
+        $schema['require_hotkey_consent'] = [
+            'category' => 'action_toggles',
+            'label' => 'Hotkey Scene Consent Beat',
+            'description' => 'When the player launches a scene directly via hotkey, prompt the NPC to AcceptSex or RefuseSex.',
+            'type' => 'bool',
+            'default' => false,
+        ];
+        $schema['enable_npc_invite_turns'] = [
+            'category' => 'action_toggles',
+            'label' => 'NPC-to-NPC Invite Turns',
+            'description' => 'Respond to autonomous ostim_npc_invite events with a short inviting turn.',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['inject_group_dynamics'] = [
+            'category' => 'injections',
+            'label' => 'Group Scene Perspective',
+            'description' => 'Inject multi-partner awareness framing during 3+ actor OStim scenes.',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['enable_bound_poison'] = [
+            'category' => 'worker_rules',
+            'label' => 'Allow Bound PoisonMasterFood',
+            'description' => 'Opt-in roleplay toggle enabling PoisonMasterFood for severely resentful bound NPCs.',
+            'type' => 'bool',
+            'default' => false,
+        ];
+        $schema['bound_poison_min_neg'] = [
+            'category' => 'worker_rules',
+            'label' => 'Bound Poison Min Negative',
+            'description' => 'Minimum Resentment/Hate/Fear required before PoisonMasterFood is offered.',
+            'type' => 'int',
+            'default' => 70,
+            'min' => 40,
+            'max' => 100,
+            'unit' => 'pts',
+        ];
+        $schema['bound_freedom_min_trust'] = [
+            'category' => 'worker_rules',
+            'label' => 'Bound AskForFreedom Min Trust',
+            'description' => 'Minimum Trust required for a bound NPC to peacefully ask for freedom.',
+            'type' => 'int',
+            'default' => 65,
+            'min' => 20,
+            'max' => 100,
+            'unit' => 'pts',
+        ];
 
         return $schema;
     }

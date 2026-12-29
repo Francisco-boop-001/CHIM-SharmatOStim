@@ -215,6 +215,52 @@ final class ArousalTracker
         $this->writeAll($context, $all);
     }
 
+    /**
+     * Blends live OStim/OSLA excitement (0..100) into the actor's arousal state without
+     * dropping below an already-warmer level during an active scene.
+     *
+     * @return array<string, mixed>
+     */
+    public function syncFromExcitement(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        int $excitement,
+        int $gamets = 0,
+        int $nowUnix = 0,
+    ): array {
+        $name = trim($name);
+        if ($characterId <= 0 && $name === '') {
+            return self::blank(0, '');
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $clamped = max(0, min(100, $excitement));
+        $all = $this->readAll($context);
+        $key = self::findOrCreateKey($all, $characterId, $name);
+        $rec = is_array($all[$key] ?? null) ? $all[$key] : self::blank($characterId, $name);
+
+        if ($characterId > 0) {
+            $rec['character_id'] = $characterId;
+        }
+        if ($name !== '') {
+            $rec['name'] = $name;
+        }
+        $cur = max(0, min(100, (int) ($rec['arousal'] ?? 0)));
+        $rec['last_excitement'] = $clamped;
+        if ($clamped > $cur) {
+            $rec['arousal'] = $clamped;
+            $rec['last_gain_at'] = $now;
+        }
+        if ($gamets > 0) {
+            $rec['last_gamets'] = $gamets;
+        }
+        $rec['updated_at'] = $now;
+
+        $all[$key] = $rec;
+        $this->writeAll($context, $all);
+        return $rec;
+    }
+
     public function clearAll(PluginContext $context): void
     {
         $this->memory = [];

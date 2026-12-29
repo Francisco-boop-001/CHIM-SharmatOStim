@@ -153,6 +153,40 @@ final class FertilityLineageReader
         return $lines;
     }
 
+    /**
+     * Finds a child entry eligible for the non-sexual AgreeToGoTraining send-off action
+     * (trainingStatus === 0 awaiting assignment, or 3 adopted/living at home).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function findTrainableChild(PluginContext $context, string $npcName): ?array
+    {
+        $needle = strtolower(trim($npcName));
+        if ($needle === '') {
+            return null;
+        }
+        $path = $this->resolvePath($context);
+        if ($path === null) {
+            return null;
+        }
+        $data = $this->readJson($path);
+        if ($data === null) {
+            return null;
+        }
+        $children = is_array($data['children'] ?? null) ? $data['children'] : [];
+        foreach ($children as $child) {
+            if (!is_array($child)) {
+                continue;
+            }
+            $cName = trim((string) ($child['name'] ?? ''));
+            $status = (int) ($child['trainingStatus'] ?? -1);
+            if ($cName !== '' && strtolower($cName) === $needle && in_array($status, [0, 3], true)) {
+                return $child;
+            }
+        }
+        return null;
+    }
+
     public function resolvePath(PluginContext $context): ?string
     {
         $configured = '';

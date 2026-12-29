@@ -10,6 +10,8 @@ namespace SharmatOStim\Actions;
 use Chim\Managers\PluginManager\Api\ActionArgument;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use SharmatOStim\ArousalTracker;
+use SharmatOStim\FertilityLineageReader;
+use SharmatOStim\FertilityTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\PromptRegistry;
@@ -38,6 +40,12 @@ final class ActionCatalog
         'RefuseSex',
         'GiveFreeService',
         'QuitProstitution',
+        'StartSelfMasturbation',
+        'DrinkBlood',
+        'WorshipMaster',
+        'AskForFreedom',
+        'AcceptFreedom',
+        'PoisonMasterFood',
     ];
 
     /** @var list<string> Actions hidden when the NPC is NOT in an active OStim scene. */
@@ -73,11 +81,19 @@ final class ActionCatalog
             ['name' => 'RefuseSex', 'category' => SentimentGate::CATEGORY_REFUSE, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
             ['name' => 'GiveFreeService', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
             ['name' => 'QuitProstitution', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'StartSelfMasturbation', 'category' => SentimentGate::CATEGORY_SEXUAL, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'DrinkBlood', 'category' => SentimentGate::CATEGORY_SEXUAL, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'AcceptSex', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => true, 'out_of_scene_only' => false, 'is_direction' => false],
+            ['name' => 'WorshipMaster', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'AskForFreedom', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'AcceptFreedom', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'PoisonMasterFood', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => true, 'is_direction' => false],
+            ['name' => 'AgreeToGoTraining', 'category' => SentimentGate::CATEGORY_ALWAYS, 'in_scene_only' => false, 'out_of_scene_only' => false, 'is_direction' => false],
         ];
     }
 
     /**
-     * Builds the full list of 19 ActionProvider instances.
+     * Builds the full list of 28 ActionProvider instances (26 LLM-offered + 2 internal).
      *
      * @return list<SharmatAction>
      */
@@ -92,6 +108,8 @@ final class ActionCatalog
         ?WorkerLedger $workerLedger = null,
         ?PromptRegistry $prompts = null,
         ?TuningStore $tuning = null,
+        ?FertilityLineageReader $lineageReader = null,
+        ?FertilityTracker $fertilityTracker = null,
     ): array {
         $optTarget = ActionArgument::string('target', false, 'Name of the partner to interact with (defaults to the player).');
         $reqTarget = ActionArgument::string('target', true, 'Name of the first partner (or player).');
@@ -103,6 +121,10 @@ final class ActionCatalog
         $optIdle = ActionArgument::string('idle', false, 'Internal idle animation name for SkoomaFx.', 64);
         $optSpeedDelta = ActionArgument::number('speed_delta', false, 'Internal SpeedMult delta (0 to 35).', 0, 35);
         $optReset = ActionArgument::boolean('reset', false, 'Reset tracked SpeedMult boost.');
+        $optTrade = ActionArgument::string('trade', false, 'Optional trade or place to train in.', 80);
+        $optPoisonType = ActionArgument::string('poison_type', false, 'Optional poison description.', 64);
+        $optArousal = ActionArgument::number('arousal', false, 'Internal arousal level (0 to 100).', 0, 100);
+        $optMult = ActionArgument::number('multiplier', false, 'Internal excitement multiplier (0.25 to 3.0).', 0.25, 3.0);
 
         return [
             new SharmatAction(
@@ -287,10 +309,101 @@ final class ActionCatalog
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
+                'StartSelfMasturbation', 'masturbation',
+                'Start a solo intimate scene in OStim by yourself.',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'DrinkBlood', 'bloodfeed',
+                'Initiate an intimate vampire blood-feeding scene in OStim with the player or a nearby partner.',
+                SentimentGate::CATEGORY_SEXUAL,
+                [$optTarget, $optSceneTag],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'AcceptSex', 'accept',
+                'Explicitly accept and consent to the intimate scene.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'WorshipMaster', 'worship',
+                'Kneel and offer quiet devotion or submission to your master.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'AskForFreedom', 'ask_freedom',
+                'Ask honestly to be freed from your bond.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'AcceptFreedom', 'accept_freedom',
+                'Accept your freedom and step out of the bound dynamic.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [],
+                isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'PoisonMasterFood', 'poison_master',
+                'Secretly prepare a poisoned meal trap out of deep resentment (opt-in roleplay event).',
+                SentimentGate::CATEGORY_ALWAYS,
+                [$optPoisonType],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'AgreeToGoTraining', 'go_training',
+                'Agree it is time to leave home and train in a trade (only when training came up in conversation).',
+                SentimentGate::CATEGORY_ALWAYS,
+                [$optTrade],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: false, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts, tuning: $tuning,
+                lineageReader: $lineageReader, fertilityTracker: $fertilityTracker,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
                 'SkoomaFx', 'skooma_fx',
                 'Internal server-triggered Skooma animation and speed boost action.',
                 SentimentGate::CATEGORY_ALWAYS,
                 [$optIdle, $optSpeedDelta, $optReset],
+                isGameBacked: true, inSceneOnly: false, outOfSceneOnly: false, supportsConfirmation: false,
+                profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                isInternalOnly: true, arousalTracker: $arousalTracker, workerLedger: $workerLedger, tuning: $tuning,
+            ),
+            new SharmatAction(
+                $context, $sentimentGate, $sceneTracker,
+                'SyncExcitement', 'sync_excitement',
+                'Internal server-triggered OSLAroused and OStim excitement sync action.',
+                SentimentGate::CATEGORY_ALWAYS,
+                [$optArousal, $optMult],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: false, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
                 isInternalOnly: true, arousalTracker: $arousalTracker, workerLedger: $workerLedger, tuning: $tuning,

@@ -146,6 +146,18 @@ final class IntimacyPromptEngine
             }
         }
 
+        // Live OStim excitement telemetry & multi-actor group perspective (v1.0.0)
+        $excAvg = isset($scene['excitement_avg']) ? (int) $scene['excitement_avg'] : 0;
+        if ((bool) ($tuning['enable_excitement_sync'] ?? true) && $excAvg > 0) {
+            $lines[] = "Live scene excitement: {$excAvg}%.";
+        }
+        if ((bool) ($tuning['inject_group_dynamics'] ?? true) && count($orderedNames) >= 3) {
+            $lines[] = $this->prompts->render($context, 'scene_group_dynamic', [
+                'count' => count($orderedNames),
+                'partners' => implode(', ', $orderedNames),
+            ]);
+        }
+
         // Optional OCum Ascended recent finish note
         if ((bool) ($tuning['inject_ocum_finish'] ?? true)) {
             $ocumWindow = max(15, (int) ($tuning['ocum_window_seconds'] ?? 120));
@@ -301,6 +313,31 @@ final class IntimacyPromptEngine
                 $hasRecentRefusal = true;
                 $reason = trim((string) ($mem['last_refusal_reason'] ?? 'declined'));
                 $lines[] = $this->prompts->render($context, 'recent_refusal', ['reason' => $reason]);
+            }
+        }
+
+        // 2b. Bound freedom / poison notes & FMR NG training agreed note (v1.0.0)
+        if ($payload->npcCharacterId !== null) {
+            try {
+                $reqMap = $context->saveStore()->get('bound_freedom_requested', []);
+                if (is_array($reqMap) && !empty($reqMap[(string) $payload->npcCharacterId])) {
+                    $lines[] = $this->prompts->get($context, 'bound_freedom_requested');
+                }
+                $poisonMap = $context->saveStore()->get('bound_poison_armed', []);
+                if (is_array($poisonMap) && isset($poisonMap[(string) $payload->npcCharacterId])) {
+                    $lines[] = $this->prompts->render($context, 'bound_poison_armed', [
+                        'poison' => (string) $poisonMap[(string) $payload->npcCharacterId],
+                    ]);
+                }
+            } catch (Throwable) {
+                // ignore
+            }
+            $agreed = $this->fertilityTracker->getTrainingAgreed($context, $payload->npcCharacterId, $npcName);
+            if ($agreed !== null) {
+                $tr = trim((string) ($agreed['trade'] ?? ''));
+                $lines[] = $this->prompts->render($context, 'fmr_training_agreed', [
+                    'trade' => $tr !== '' ? " ({$tr})" : '',
+                ]);
             }
         }
 

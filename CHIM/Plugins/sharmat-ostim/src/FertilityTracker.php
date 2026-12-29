@@ -18,6 +18,10 @@ final class FertilityTracker
     public const ACTORS_KEY = 'fertility_actors';
     public const TURN_TIMESTAMPS_KEY = 'fertility_turn_timestamps';
     public const RECENT_TRAGEDY_KEY = 'fertility_recent_tragedy';
+    public const TRAINING_AGREED_KEY = 'fmr_training_agreed';
+
+    /** @var array<string, array<string, mixed>> */
+    private array $memoryTrainingAgreed = [];
 
     /** @var array<string, array<string, mixed>> */
     private array $memoryActors = [];
@@ -366,13 +370,78 @@ final class FertilityTracker
         $this->memoryActors = [];
         $this->memoryTurnTimes = [];
         $this->memoryTragedy = null;
+        $this->memoryTrainingAgreed = [];
         try {
             $context->saveStore()->set(self::ACTORS_KEY, []);
             $context->saveStore()->set(self::TURN_TIMESTAMPS_KEY, []);
             $context->saveStore()->set(self::RECENT_TRAGEDY_KEY, null);
+            $context->saveStore()->set(self::TRAINING_AGREED_KEY, []);
         } catch (Throwable) {
             // No active save yet.
         }
+    }
+
+    /**
+     * Records that a trainable FMR NG child agreed to leave home for training.
+     */
+    public function markTrainingAgreed(PluginContext $context, int $characterId, string $name, string $trade = '', int $nowUnix = 0): void
+    {
+        $name = trim($name);
+        if ($name === '' && $characterId <= 0) {
+            return;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $map = $this->readTrainingAgreed($context);
+        $key = $name !== '' ? self::actorKey($name) : 'id_' . $characterId;
+        $map[$key] = [
+            'character_id' => $characterId,
+            'name' => $name,
+            'trade' => self::cleanString($trade, 120),
+            'at' => $now,
+        ];
+        $this->memoryTrainingAgreed = $map;
+        try {
+            $context->saveStore()->set(self::TRAINING_AGREED_KEY, $map);
+        } catch (Throwable) {
+            // No active save yet.
+        }
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function getTrainingAgreed(PluginContext $context, ?int $characterId, ?string $name): ?array
+    {
+        $map = $this->readTrainingAgreed($context);
+        $needle = $name !== null ? self::actorKey($name) : '';
+        if ($needle !== '' && isset($map[$needle]) && is_array($map[$needle])) {
+            return $map[$needle];
+        }
+        if ($characterId !== null && $characterId > 0) {
+            foreach ($map as $rec) {
+                if (is_array($rec) && (int) ($rec['character_id'] ?? 0) === $characterId) {
+                    return $rec;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * @return array<string, array<string, mixed>>
+     */
+    private function readTrainingAgreed(PluginContext $context): array
+    {
+        try {
+            $raw = $context->saveStore()->get(self::TRAINING_AGREED_KEY, []);
+            if (is_array($raw)) {
+                $this->memoryTrainingAgreed = $raw;
+                return $raw;
+            }
+        } catch (Throwable) {
+            // fallback
+        }
+        return $this->memoryTrainingAgreed;
     }
 
     /**

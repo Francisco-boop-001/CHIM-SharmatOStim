@@ -71,6 +71,10 @@ final class IntimacyProfileStore
         'boobjob' => ['no_boobjob'],
         'StartMassage' => ['no_massage'],
         'massage' => ['no_massage'],
+        'StartSelfMasturbation' => ['no_solo'],
+        'masturbation' => ['no_solo'],
+        'DrinkBlood' => ['no_vampire'],
+        'bloodfeed' => ['no_vampire'],
     ];
 
     /** @var array<int, array<string, mixed>> Fallback in-memory mirror for tests. */
@@ -103,6 +107,7 @@ final class IntimacyProfileStore
             'secret_kinks_threshold' => 75,
             'hard_limits' => [],
             'is_bold' => false,
+            'is_vampire' => false,
             'is_worker' => false,
             'worker_type' => 'courtesan',
             'worker_motivation' => '',
@@ -114,6 +119,7 @@ final class IntimacyProfileStore
             'bound_climax_eager' => '',
             'bound_climax_neutral' => '',
             'bound_climax_reluctant' => '',
+            'bound_owner_climax' => '',
             'bound_aftermath' => '',
             'updated_at' => 0,
         ];
@@ -160,6 +166,7 @@ final class IntimacyProfileStore
             'secret_kinks_threshold' => self::clampInt($raw['secret_kinks_threshold'] ?? 75, 0, 100),
             'hard_limits' => self::cleanLimitList($raw['hard_limits'] ?? []),
             'is_bold' => (bool) ($raw['is_bold'] ?? false),
+            'is_vampire' => (bool) ($raw['is_vampire'] ?? false),
             'is_worker' => (bool) ($raw['is_worker'] ?? false),
             'worker_type' => $workerType,
             'worker_motivation' => self::cleanText($raw['worker_motivation'] ?? '', 200),
@@ -171,6 +178,7 @@ final class IntimacyProfileStore
             'bound_climax_eager' => self::cleanText($raw['bound_climax_eager'] ?? '', 300),
             'bound_climax_neutral' => self::cleanText($raw['bound_climax_neutral'] ?? '', 300),
             'bound_climax_reluctant' => self::cleanText($raw['bound_climax_reluctant'] ?? '', 300),
+            'bound_owner_climax' => self::cleanText($raw['bound_owner_climax'] ?? '', 300),
             'bound_aftermath' => self::cleanText($raw['bound_aftermath'] ?? '', 300),
             'updated_at' => $nowUnix > 0 ? $nowUnix : (isset($raw['updated_at']) && is_numeric($raw['updated_at']) ? (int) $raw['updated_at'] : time()),
         ];

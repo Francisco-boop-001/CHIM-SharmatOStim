@@ -6,7 +6,29 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.10.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.10.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.10.0/Chim4SharmatOStim-v0.10.0.zip). Static checks, Caprica bytecode verification, and **414 unit tests** pass; live Skyrim verification of `v0.10.0` is still ahead.
+**Release: [v1.0.0 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.0/Chim4SharmatOStim-v1.0.0.zip). Static checks, Caprica bytecode verification, and **471 unit tests** pass.
+
+*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.0` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+
+## What is new in v1.0.0
+
+- **Live OSLAroused / OStim Excitement Sync (`SyncExcitement` + 15s `scene_pulse`):**
+  - Pushes warm-up arousal floors into OStim (and optionally `OSLAroused.esp` `0x806` via soft binding — no hard dependency, `OSLArousedNative.psc` stub not shipped), stashes and restores original excitement multipliers on scene end/save reload.
+  - Quest `OnUpdate()` emits a 15-second `plugin.sharmat-ostim.scene_pulse` heartbeat while threads run (auto-cleaning stale locks when `!OThread.IsRunning`), feeding live `excitement_avg` back into `ArousalTracker`.
+- **Proactive Scene Beats & Optional Hotkey Consent (`AcceptSex`):**
+  - Fires a short opening line on `scene_started`, excitement-scaled timed mid-scene reactions on `scene_pulse` (respecting cooldowns and skipping `mouth_busy` actors), and optional `AcceptSex`/`RefuseSex` prompts when the player starts a scene directly via OStim hotkey.
+- **Autonomous NPC-to-NPC Invites, Solo, Vampire & Group Framing:**
+  - Listens for `ostim_npc_invite` (emits `plugin.sharmat-ostim.npc_invite` and requests a brief inviting line).
+  - Adds **`StartSelfMasturbation`** (solo OStim scene) and vampire-only **`DrinkBlood`** (preserves initiator order), plus group perspective framing for 3+ actor scenes.
+- **Bound-Role Actions & Owner Climax Cue:**
+  - Adds **`WorshipMaster`** (`IdlePrayCrouched`), **`AskForFreedom`**, **`AcceptFreedom`** (clears `is_bound`), opt-in high-resentment **`PoisonMasterFood`** (disabled by default; fires `SHARMAT_ArmSlavePoison`), and per-NPC **`bound_owner_climax`** distinct from `partner_climax_prompt`.
+- **Searchable History Log (new 7th tab: `History`):**
+  - Save-persistent 500-entry ring buffer (`HistoryLog`) with keyword, event-kind, and actor filtering, pagination, JSON export, and clear.
+- **Sleeping Tree Sap Collapse & Rousing:**
+  - Second Sap dose triggers collapse stupor (`PushActorAway` + `IdleSleepNod` + animation lock + `skooma_sap_collapsed` prompt), auto-rouses after `sap_collapse_hours` (default `2` in-game hours), and adds manual **Sap Collapse / Rouse** controls in the Skooma tab.
+- **FMR NG Grown-Child Training (`AgreeToGoTraining`):**
+  - Strictly non-sexual send-off action offered only to trainable children (`trainingStatus` `0` or `3`) in `FMRNG_Lineage.json`; fires `FMRNG_ChildAgreeTraining` and hides once agreed.
+- **Totals in `v1.0.0`:** **28 actions** (26 offered + 2 internal), **13 context event types** (`14` `SendContextEvent` call sites), **26 ModEvent listeners**, **100 typed tuning knobs** in `Gates & Rules`, **7-tab Web UI**. No ESP changes from `v0.1.0`.
 
 ## What is new in v0.10.0
 

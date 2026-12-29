@@ -18,6 +18,8 @@ use Chim\Managers\PluginManager\Api\ActionProvider;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use SharmatOStim\ArousalTracker;
+use SharmatOStim\FertilityLineageReader;
+use SharmatOStim\FertilityTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\PromptRegistry;
@@ -55,6 +57,8 @@ final class SharmatAction implements ActionProvider
         private readonly ?WorkerLedger $workerLedger = null,
         private readonly ?PromptRegistry $prompts = null,
         private readonly ?TuningStore $tuning = null,
+        private readonly ?FertilityLineageReader $lineageReader = null,
+        private readonly ?FertilityTracker $fertilityTracker = null,
     ) {
     }
 
@@ -75,11 +79,50 @@ final class SharmatAction implements ActionProvider
             return null;
         }
 
-        $inScene = $this->sceneTracker->isActorInScene(
+        if ($this->tuning !== null && !$this->tuning->isActionEnabled($this->pluginContext, $this->wireName)) {
+            return null;
+        }
+
+        $tuningMap = $this->tuning !== null ? $this->tuning->getAll($this->pluginContext) : TuningStore::defaults();
+
+        // Strictly non-sexual FMR NG grown-child send-off action.
+        if ($this->wireName === 'AgreeToGoTraining') {
+            if (!self::safeBoolSetting($this->pluginContext, 'fertility_enabled', false)
+                || !self::safeBoolSetting($this->pluginContext, 'fertility_family_enabled', false)) {
+                return null;
+            }
+            if ($this->lineageReader === null) {
+                return null;
+            }
+            $npcName = trim((string) ($context->npcName ?? ''));
+            if ($npcName === '' || $this->lineageReader->findTrainableChild($this->pluginContext, $npcName) === null) {
+                return null;
+            }
+            if ($this->fertilityTracker !== null && $this->fertilityTracker->getTrainingAgreed($this->pluginContext, $context->npcCharacterId, $npcName) !== null) {
+                return null;
+            }
+            return $this->resolveDescription();
+        }
+
+        $activeScene = $this->sceneTracker->findSceneForActor(
             $this->pluginContext,
             $context->npcCharacterId,
             $context->npcName,
         );
+        $inScene = $activeScene !== null;
+
+        // AcceptSex is available inside a hotkey-started scene awaiting consent, or out-of-scene when require_hotkey_consent is enabled.
+        if ($this->wireName === 'AcceptSex') {
+            $awaitingHotkey = $inScene && !empty($activeScene['hotkey_started']);
+            if (!$awaitingHotkey) {
+                return null;
+            }
+            if (SentimentGate::isProtectedMinorName($context->npcName)) {
+                return null;
+            }
+            return $this->resolveDescription();
+        }
+
         if ($this->inSceneOnly && !$inScene) {
             return null;
         }
@@ -89,11 +132,6 @@ final class SharmatAction implements ActionProvider
         if ($this->isDirectionAction && !(bool) $this->pluginContext->setting('allow_in_scene_direction')) {
             return null;
         }
-        if ($this->tuning !== null && !$this->tuning->isActionEnabled($this->pluginContext, $this->wireName)) {
-            return null;
-        }
-
-        $tuningMap = $this->tuning !== null ? $this->tuning->getAll($this->pluginContext) : TuningStore::defaults();
 
         $profile = ($this->profileStore !== null && (bool) $this->pluginContext->setting('intimacy_profiles_enabled'))
             ? $this->profileStore->get($this->pluginContext, $context->npcCharacterId)
@@ -153,6 +191,64 @@ final class SharmatAction implements ActionProvider
             $quitLove = (int) ($tuningMap['worker_quit_min_love'] ?? 80);
             $quitAff = (int) ($tuningMap['worker_quit_min_affection'] ?? 75);
             return ($love >= $quitLove && $aff >= $quitAff) ? $this->resolveDescription() : null;
+        }
+
+        // Vampire-only blood-feeding gate (checks profile flag or NPC bio/race mentions).
+        if ($this->wireName === 'DrinkBlood') {
+            $isVamp = !empty($profile['is_vampire']);
+            if (!$isVamp) {
+                try {
+                    $npcInfo = $this->pluginContext->core()->npcs()->get($context->npcCharacterId);
+                    $hay = strtolower(json_encode($npcInfo) ?: '');
+                    $isVamp = str_contains($hay, 'vampire');
+                } catch (Throwable) {
+                    $isVamp = false;
+                }
+            }
+            if (!$isVamp) {
+                return null;
+            }
+        }
+
+        // Bound-role action visibility (v1.0.0)
+        if (in_array($this->wireName, ['WorshipMaster', 'AskForFreedom', 'AcceptFreedom', 'PoisonMasterFood'], true)) {
+            if ($profile === null || empty($profile['is_bound']) || SentimentGate::isProtectedMinorName($context->npcName)) {
+                return null;
+            }
+            $maxNeg = $vector !== null ? max(
+                (int) ($vector['Distrust'] ?? 0),
+                (int) ($vector['Resentment'] ?? 0),
+                (int) ($vector['Fear'] ?? 0),
+                (int) ($vector['Hate'] ?? 0),
+                (int) ($vector['Contempt'] ?? 0),
+            ) : 0;
+            $love = (int) ($vector['Love'] ?? 0);
+            $trust = (int) ($vector['Trust'] ?? 0);
+            if ($this->wireName === 'WorshipMaster') {
+                return $maxNeg < (int) $thresholds['max_negative_block'] ? $this->resolveDescription() : null;
+            }
+            if ($this->wireName === 'AskForFreedom') {
+                $minTrust = (int) ($tuningMap['bound_freedom_min_trust'] ?? 65);
+                $minReluct = (int) ($tuningMap['bound_reluctant_min_neg'] ?? 50);
+                return ($trust >= $minTrust || $maxNeg >= $minReluct) ? $this->resolveDescription() : null;
+            }
+            if ($this->wireName === 'AcceptFreedom') {
+                $requested = false;
+                try {
+                    $reqMap = $this->pluginContext->saveStore()->get('bound_freedom_requested', []);
+                    $requested = is_array($reqMap) && !empty($reqMap[(string) $context->npcCharacterId]);
+                } catch (Throwable) {
+                    $requested = false;
+                }
+                return ($requested || ($love >= 80 && $trust >= 75)) ? $this->resolveDescription() : null;
+            }
+            if ($this->wireName === 'PoisonMasterFood') {
+                if (empty($tuningMap['enable_bound_poison'])) {
+                    return null;
+                }
+                $minPoisonNeg = (int) ($tuningMap['bound_poison_min_neg'] ?? 70);
+                return $maxNeg >= $minPoisonNeg ? $this->resolveDescription() : null;
+            }
         }
 
         $arousal = 0;
@@ -260,6 +356,15 @@ final class SharmatAction implements ActionProvider
             ]);
         }
 
+        if ($this->wireName === 'AskForFreedom') {
+            $npcName = trim((string) ($call->reply->data['character'] ?? ''));
+            return ActionOutcome::accepted(null, ['freedom_requested' => true, 'actor' => self::truncateUtf8($npcName, 120)]);
+        }
+        if ($this->wireName === 'AcceptFreedom') {
+            $npcName = trim((string) ($call->reply->data['character'] ?? ''));
+            return ActionOutcome::accepted(null, ['freed' => true, 'actor' => self::truncateUtf8($npcName, 120)]);
+        }
+
         // Avoid repeating keys already present in $call->arguments (HostRegistrar merges $call->arguments + $outcome->data).
         $data = [];
         if (!array_key_exists('act', $call->arguments)) {
@@ -268,6 +373,12 @@ final class SharmatAction implements ActionProvider
 
         if (isset($call->arguments['target']) && is_string($call->arguments['target']) && trim($call->arguments['target']) !== '') {
             $data['target_name'] = self::truncateUtf8(trim($call->arguments['target']), ActionOutcome::MAX_VALUE_BYTES);
+        }
+        if ($this->wireName === 'AgreeToGoTraining' && isset($call->arguments['trade']) && is_string($call->arguments['trade'])) {
+            $data['trade'] = self::truncateUtf8(trim($call->arguments['trade']), ActionOutcome::MAX_VALUE_BYTES);
+        }
+        if ($this->wireName === 'PoisonMasterFood' && isset($call->arguments['poison_type']) && is_string($call->arguments['poison_type'])) {
+            $data['poison_type'] = self::truncateUtf8(trim($call->arguments['poison_type']), ActionOutcome::MAX_VALUE_BYTES);
         }
         if ($this->supportsConfirmation) {
             $data['require_confirm'] = (bool) $this->pluginContext->setting('require_player_confirmation');

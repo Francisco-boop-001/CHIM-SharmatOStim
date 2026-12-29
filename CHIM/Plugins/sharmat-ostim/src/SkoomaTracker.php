@@ -187,19 +187,37 @@ final class SkoomaTracker
             $bStatus = 'none';
         }
 
+        $sapCollapsed = (bool) ($record['sap_collapsed'] ?? false);
+        $sapCollapseGamets = (int) ($record['sap_collapse_gamets'] ?? 0);
+        $sapCollapseUnix = (int) ($record['sap_collapsed_at'] ?? 0);
+        $sapCollapseHours = max(1, (int) ($cfg['sap_collapse_hours'] ?? 2));
+        if ($sapCollapsed) {
+            $sapElapsed = 0.0;
+            if ($nowGamets > 0 && $sapCollapseGamets > 0) {
+                $sapElapsed = $nowGamets >= $sapCollapseGamets ? ($nowGamets - $sapCollapseGamets) / self::GAMETS_PER_HOUR : 0.0;
+            } elseif ($sapCollapseUnix > 0 && $nowU > $sapCollapseUnix) {
+                $sapElapsed = ($nowU - $sapCollapseUnix) / 3600.0;
+            }
+            if ($sapElapsed >= $sapCollapseHours) {
+                $sapCollapsed = false;
+            }
+        }
+
         return [
             'actor_key' => (string) ($record['actor_key'] ?? ''),
             'character_id' => (int) ($record['character_id'] ?? 0),
             'name' => (string) ($record['name'] ?? ''),
             'is_player' => (bool) ($record['is_player'] ?? false),
             'stage' => $stage,
-            'stage_label' => $stageLabel,
+            'stage_label' => $sapCollapsed ? 'sap_collapsed' : $stageLabel,
             'hours_left' => round(max(0.0, $hoursLeft), 1),
             'doses_72h' => $dosesCount,
             'addicted' => $addicted,
             'substance' => $substance,
             'substance_label' => $substanceLabel,
             'sap_haze' => $sapHaze,
+            'sap_collapsed' => $sapCollapsed,
+            'sap_doses' => (int) ($record['sap_doses'] ?? 0),
             'bargain_status' => $bStatus,
             'bargain_item' => $bItem,
             'stiffed_count' => $bStiffCount,
@@ -336,6 +354,11 @@ final class SkoomaTracker
         $existing['dose_history_gamets'] = array_slice($doseHistGamets, -20);
         $existing['dose_history_unix'] = array_slice($doseHistUnix, -20);
         $existing['had_speed_boost'] = $newStage === 2 ? true : (bool) ($existing['had_speed_boost'] ?? false);
+        if ($isSap) {
+            $existing['sap_doses'] = (int) ($existing['sap_doses'] ?? 0) + 1;
+        } else {
+            $existing['sap_doses'] = 0;
+        }
 
         $curBargain = is_array($existing['bargain'] ?? null) ? $existing['bargain'] : [];
         if (in_array((string) ($curBargain['status'] ?? ''), ['owed', 'in_scene_owed', 'paid_upfront'], true)) {
@@ -423,6 +446,76 @@ final class SkoomaTracker
         $context->saveStore()->set(self::STORE_KEY, $actors);
 
         return self::resolveState($existing, $gamets, $cfg, $nowU);
+    }
+
+    /**
+     * Marks an actor as collapsed in a Sleeping Tree Sap stupor.
+     *
+     * @return array<string, mixed>
+     */
+    public function triggerSapCollapse(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        bool $isPlayer = false,
+        int $gamets = 0,
+        int $nowUnix = 0,
+    ): array {
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, $isPlayer);
+        $rec = is_array($actors[$key] ?? null) ? $actors[$key] : [
+            'actor_key' => $key,
+            'character_id' => $isPlayer ? 0 : max(0, $characterId),
+            'name' => $isPlayer ? 'Player' : trim($name),
+            'is_player' => $isPlayer,
+            'stage' => 1,
+            'addicted' => false,
+            'substance' => 'sleeping_tree_sap',
+            'substance_label' => 'Sleeping Tree Sap',
+            'stage_started_gamets' => $effectiveGamets,
+            'stage_started_unix' => $nowU,
+        ];
+        $rec['stage'] = max(1, (int) ($rec['stage'] ?? 1));
+        $rec['sap_haze'] = true;
+        $rec['substance'] = 'sleeping_tree_sap';
+        $rec['substance_label'] = 'Sleeping Tree Sap';
+        $rec['sap_collapsed'] = true;
+        $rec['sap_collapsed_at'] = $nowU;
+        $rec['sap_collapse_gamets'] = $effectiveGamets;
+        $actors[$key] = $rec;
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+        return self::resolveState($rec, $effectiveGamets, $cfg, $nowU);
+    }
+
+    /**
+     * Rouses an actor from a Sleeping Tree Sap collapse.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function rouseSapActor(
+        PluginContext $context,
+        int $characterId,
+        string $name,
+        bool $isPlayer = false,
+        int $nowUnix = 0,
+    ): ?array {
+        $nowU = $nowUnix > 0 ? $nowUnix : time();
+        $cfg = self::readConfig($context);
+        $gamets = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $actors = $this->loadAllRaw($context);
+        $key = $this->resolveAndMigrateKey($actors, $characterId, $name, $isPlayer);
+        if (!isset($actors[$key]) || !is_array($actors[$key])) {
+            return null;
+        }
+        $actors[$key]['sap_collapsed'] = false;
+        $actors[$key]['sap_collapsed_at'] = 0;
+        $actors[$key]['sap_collapse_gamets'] = 0;
+        $actors[$key]['sap_roused_at'] = $nowU;
+        $context->saveStore()->set(self::STORE_KEY, $actors);
+        return self::resolveState($actors[$key], $gamets, $cfg, $nowU);
     }
 
     /**

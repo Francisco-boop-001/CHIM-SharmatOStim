@@ -162,7 +162,8 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
 
   <div class="son-card">
     <h4>Lifestyle &amp; Dynamic Toggles</h4>
-    <label class="son-toggle" style="margin-bottom:10px;"><input type="checkbox" id="son-is-bold"> Bold / Rapid Attraction (lower courtship threshold for this NPC)</label>
+    <label class="son-toggle" style="margin-bottom:6px;"><input type="checkbox" id="son-is-bold"> Bold / Rapid Attraction (lower courtship threshold for this NPC)</label>
+    <label class="son-toggle" style="margin-bottom:10px;"><input type="checkbox" id="son-is-vampire"> Vampire (unlocks intimate DrinkBlood feeding scene)</label>
 
     <div style="padding:8px 0; border-top:1px solid #262e45;">
       <label class="son-toggle"><input type="checkbox" id="son-is-worker"> Adult Worker / Courtesan (offers intimate services for coin)</label>
@@ -188,6 +189,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
           <div class="son-field"><label>Climax — Neutral</label><input id="son-b-neutral" class="son-input" type="text"></div>
           <div class="son-field"><label>Climax — Reluctant (High Resentment)</label><input id="son-b-reluctant" class="son-input" type="text"></div>
         </div>
+        <div class="son-field"><label>Owner Climax Reaction (distinct partner-climax cue for bound NPC)</label><input id="son-b-owner-climax" class="son-input" type="text"></div>
         <div class="son-field"><label>Aftermath</label><input id="son-b-aftermath" class="son-input" type="text"></div>
       </div>
     </div>
@@ -244,6 +246,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     $('son-sec-thresh-val').textContent = $('son-sec-thresh').value;
     $('son-lim-input').value = (p.hard_limits || []).join(', ');
     $('son-is-bold').checked = !!p.is_bold;
+    $('son-is-vampire').checked = !!p.is_vampire;
     $('son-is-worker').checked = !!p.is_worker;
     $('son-worker-panel').classList.toggle('open', !!p.is_worker);
     $('son-worker-type').value = p.worker_type || 'courtesan';
@@ -257,6 +260,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     $('son-b-eager').value = p.bound_climax_eager || '';
     $('son-b-neutral').value = p.bound_climax_neutral || '';
     $('son-b-reluctant').value = p.bound_climax_reluctant || '';
+    $('son-b-owner-climax').value = p.bound_owner_climax || '';
     $('son-b-aftermath').value = p.bound_aftermath || '';
 
     renderChipBank('son-norm-chips', 'son-norm-input', tagBanks.normal, '');
@@ -290,6 +294,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       secret_kinks_threshold: Number($('son-sec-thresh').value),
       hard_limits: splitTags($('son-lim-input').value),
       is_bold: $('son-is-bold').checked,
+      is_vampire: $('son-is-vampire').checked,
       is_worker: $('son-is-worker').checked,
       worker_type: $('son-worker-type').value,
       worker_price_gold: Number($('son-worker-price').value || 0),
@@ -301,6 +306,7 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       bound_climax_eager: $('son-b-eager').value.trim(),
       bound_climax_neutral: $('son-b-neutral').value.trim(),
       bound_climax_reluctant: $('son-b-reluctant').value.trim(),
+      bound_owner_climax: $('son-b-owner-climax').value.trim(),
       bound_aftermath: $('son-b-aftermath').value.trim(),
     };
   }

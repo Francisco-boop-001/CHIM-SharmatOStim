@@ -12,6 +12,7 @@ use SharmatOStim\ArousalTracker;
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityPromptStore;
 use SharmatOStim\FertilityTracker;
+use SharmatOStim\HistoryLog;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileGenerator;
 use SharmatOStim\IntimacyProfileStore;
@@ -39,6 +40,7 @@ $skoomaTracker = new SkoomaTracker();
 $skoomaPrompts = new SkoomaPromptStore();
 $arousalTracker = new ArousalTracker();
 $workerLedger = new WorkerLedger();
+$historyLog = new HistoryLog();
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
 $method = strtoupper($web->method());
 
@@ -243,7 +245,7 @@ try {
     if ($action === 'export_customizations' && $method === 'GET') {
         $bundle = [
             'format' => 'sharmat-ostim-customizations',
-            'version' => '0.10.0',
+            'version' => '1.0.0',
             'exported_at' => gmdate('c'),
             'prompt_overrides' => $promptRegistry->getOverrides($context),
             'tuning_overrides' => $tuningStore->getOverrides($context),
@@ -258,6 +260,25 @@ try {
         header('Content-Disposition: attachment; filename="sharmat-ostim-customizations.json"');
         header('Cache-Control: no-store');
         echo json_encode($bundle, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        return;
+    }
+
+    if ($action === 'history_list' && $method === 'GET') {
+        $q = (string) ($_GET['q'] ?? '');
+        $kind = (string) ($_GET['kind'] ?? '');
+        $actor = (string) ($_GET['actor'] ?? '');
+        $page = max(1, (int) ($_GET['page'] ?? 1));
+        $perPage = max(1, min(100, (int) ($_GET['per_page'] ?? 40)));
+        $sendJson(200, ['ok' => true] + $historyLog->search($context, $q, $kind, $actor, $page, $perPage) + ['stats' => $historyLog->stats($context)]);
+        return;
+    }
+
+    if ($action === 'history_export' && $method === 'GET') {
+        http_response_code(200);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="sharmat-ostim-history.json"');
+        header('Cache-Control: no-store');
+        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.0', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         return;
     }
 
@@ -612,6 +633,26 @@ try {
             $sendJson(200, ['ok' => true, 'actors' => $skoomaTracker->allActors($context)]);
             return;
         }
+        if ($op === 'sap_collapse') {
+            $state = $skoomaTracker->triggerSapCollapse($context, $cid, $name, $isPlayer);
+            if (!$isPlayer && $cid > 0) {
+                try {
+                    $context->game()->runAction($cid, 'SkoomaFx', null, 1.0, ['collapse' => true, 'rouse' => false]);
+                } catch (Throwable) {}
+            }
+            $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
+        if ($op === 'sap_rouse') {
+            $state = $skoomaTracker->rouseSapActor($context, $cid, $name, $isPlayer);
+            if (!$isPlayer && $cid > 0) {
+                try {
+                    $context->game()->runAction($cid, 'SkoomaFx', null, 1.0, ['collapse' => false, 'rouse' => true]);
+                } catch (Throwable) {}
+            }
+            $sendJson(200, ['ok' => true, 'state' => $state, 'actors' => $skoomaTracker->allActors($context)]);
+            return;
+        }
         if ($op === 'give_bottle') {
             if ($isPlayer) {
                 $sendJson(400, ['ok' => false, 'error' => 'give_bottle targets an NPC.']);
@@ -959,6 +1000,12 @@ try {
             'results' => $results,
             'injections' => $activeInjections,
         ]);
+        return;
+    }
+
+    if ($action === 'history_clear') {
+        $historyLog->clearAll($context);
+        $sendJson(200, ['ok' => true, 'cleared' => true]);
         return;
     }
 

@@ -169,6 +169,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     <button type="button" class="so-tab" data-tab="skooma">Skooma &amp; Substances</button>
     <button type="button" class="so-tab" data-tab="prompts">Prompts &amp; Tuning</button>
     <button type="button" class="so-tab" data-tab="gates">Gates &amp; Rules</button>
+    <button type="button" class="so-tab" data-tab="history">History</button>
   </div>
 
   <!-- ==================== TAB 1: OSTIM SCENES ==================== -->
@@ -480,6 +481,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <button type="button" class="so-btn so-btn-sm" id="sk-test-l3">Trigger Withdrawal</button>
         <button type="button" class="so-btn so-btn-sm" id="sk-test-sap">Sleeping Tree Sap</button>
         <button type="button" class="so-btn so-btn-danger so-btn-sm" id="sk-test-sober">Sober</button>
+        <button type="button" class="so-btn so-btn-sm" id="sk-test-collapse">Sap Collapse</button>
+        <button type="button" class="so-btn so-btn-sm" id="sk-test-rouse">Rouse</button>
       </div>
       <div class="so-status" id="sk-action-status" style="margin-bottom:8px;"></div>
       <div class="so-table-wrap">
@@ -653,6 +656,57 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       </div>
     </div>
   </div>
+
+  <!-- ==================== TAB 7: SEARCHABLE HISTORY LOG ==================== -->
+  <div id="so-panel-history" class="so-panel">
+    <div class="so-stats">
+      <div class="so-stat"><div class="so-stat-val" id="hs-stat-total">—</div><div class="so-stat-lbl">Logged Events</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="hs-stat-starts">—</div><div class="so-stat-lbl">Scenes Started</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="hs-stat-orgasms">—</div><div class="so-stat-lbl">Climaxes</div></div>
+      <div class="so-stat"><div class="so-stat-val" id="hs-stat-invites">—</div><div class="so-stat-lbl">NPC Invites</div></div>
+    </div>
+    <div class="so-card">
+      <div class="so-row" style="margin-bottom:10px;justify-content:space-between;">
+        <div class="so-row" style="flex:1;">
+          <input id="hs-search" class="so-input" type="search" placeholder="Search scenes, actors, or summaries..." style="max-width:280px;">
+          <select id="hs-kind" class="so-select" style="width:auto;min-width:160px;">
+            <option value="">All Event Kinds</option>
+            <option value="scene_started">scene_started</option>
+            <option value="scene_changed">scene_changed</option>
+            <option value="scene_ended">scene_ended</option>
+            <option value="actor_orgasm">actor_orgasm</option>
+            <option value="ocum_event">ocum_event</option>
+            <option value="npc_invite">npc_invite</option>
+            <option value="bound_worship">bound_worship</option>
+            <option value="bound_freedom_requested">bound_freedom_requested</option>
+            <option value="bound_freed">bound_freed</option>
+            <option value="bound_poison">bound_poison</option>
+            <option value="fmr_training">fmr_training</option>
+          </select>
+          <input id="hs-actor" class="so-input" type="text" placeholder="Filter actor..." style="max-width:160px;">
+          <button type="button" class="so-btn so-btn-sm" id="hs-refresh-btn">Refresh</button>
+        </div>
+        <div class="so-row">
+          <a class="so-btn so-btn-sm" href="<?= $apiUrl ?>?action=history_export" download="sharmat-ostim-history.json">Export JSON</a>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="hs-clear-btn">Clear Log</button>
+        </div>
+      </div>
+      <div class="so-status" id="hs-status"></div>
+      <div class="so-table-wrap">
+        <table class="so-table">
+          <thead><tr><th style="width:155px;">Time</th><th style="width:140px;">Kind</th><th style="width:180px;">Actors</th><th style="width:170px;">Scene</th><th>Summary</th></tr></thead>
+          <tbody id="hs-tbody"><tr><td colspan="5" style="color:#959eb8;">Open this tab to load history...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="so-pager">
+        <span id="hs-pager-info">—</span>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-sm" id="hs-prev">Prev</button>
+          <button type="button" class="so-btn so-btn-sm" id="hs-next">Next</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -663,9 +717,10 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   const SETTINGS_API = root.dataset.settingsApi || '';
   const state = {
     page: 1, pages: 1, perPage: 40, items: [],
-    fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, genModelLoaded: false,
+    fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, historyLoaded: false, genModelLoaded: false,
     npcItems: [], promptCats: [], promptItems: [], activePromptCat: 'in_scene',
     tuningCats: [], tuningItems: [], coreSections: [], coreConnectors: {}, activeGateCat: 'core_settings',
+    historyPage: 1, historyPages: 1,
   };
   const $ = (id) => document.getElementById(id);
 
@@ -698,6 +753,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         loadPromptsStudio();
       } else if (target === 'gates' && !state.gatesLoaded) {
         loadGatesStudio();
+      } else if (target === 'history' && !state.historyLoaded) {
+        loadHistory(1);
       }
     });
   });
@@ -1532,6 +1589,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   $('sk-test-l3').addEventListener('click', () => skSendActorAction(skTestBody(3, 'skooma')));
   $('sk-test-sap').addEventListener('click', () => skSendActorAction(skTestBody(1, 'sleeping_tree_sap')));
   $('sk-test-sober').addEventListener('click', () => skSendActorAction(skTestBody(0, 'skooma', 'sober')));
+  $('sk-test-collapse').addEventListener('click', () => skSendActorAction(skTestBody(1, 'sleeping_tree_sap', 'sap_collapse')));
+  $('sk-test-rouse').addEventListener('click', () => skSendActorAction(skTestBody(1, 'sleeping_tree_sap', 'sap_rouse')));
 
   $('sk-save-prompts-btn').addEventListener('click', async () => {
     const prompts = {};
@@ -2193,6 +2252,66 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     } catch (err) {
       setStatus('gt-status', 'Could not parse preset JSON: ' + (err.message || err), 'err');
     }
+  });
+
+  // ---- History Log Tab (v1.0.0) ----
+  async function loadHistory(page = state.historyPage) {
+    state.historyLoaded = true;
+    state.historyPage = page;
+    const params = new URLSearchParams({
+      action: 'history_list',
+      q: ($('hs-search').value || '').trim(),
+      kind: ($('hs-kind').value || '').trim(),
+      actor: ($('hs-actor').value || '').trim(),
+      page: String(page),
+      per_page: '40',
+    });
+    const res = await fetch(`${API}?${params.toString()}`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok) {
+      setStatus('hs-status', data.error || 'Could not load history.', 'err');
+      return;
+    }
+    state.historyPages = data.pages || 1;
+    const st = data.stats || {};
+    const bk = st.by_kind || {};
+    $('hs-stat-total').textContent = String(st.total ?? 0);
+    $('hs-stat-starts').textContent = String(bk.scene_started ?? 0);
+    $('hs-stat-orgasms').textContent = String(bk.actor_orgasm ?? 0);
+    $('hs-stat-invites').textContent = String(bk.npc_invite ?? 0);
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (!items.length) {
+      $('hs-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No logged events match your filter yet.</td></tr>';
+    } else {
+      $('hs-tbody').innerHTML = items.map((r) => {
+        const dt = r.at ? new Date(r.at * 1000).toLocaleString() : '—';
+        const actors = Array.isArray(r.actors) ? r.actors.join(', ') : '';
+        const sc = r.scene_name || r.scene_id || '—';
+        return `<tr>`
+          + `<td style="white-space:nowrap;font-size:0.78rem;color:#9ea8c3;">${esc(dt)}</td>`
+          + `<td><span class="so-badge">${esc(r.kind || 'event')}</span>${r.npc_only ? ' <span class="so-badge imported_map">NPC</span>' : ''}</td>`
+          + `<td>${esc(actors || '—')}</td>`
+          + `<td>${esc(sc)}</td>`
+          + `<td class="so-desc">${esc(r.summary || '')}</td>`
+          + `</tr>`;
+      }).join('');
+    }
+    $('hs-pager-info').textContent = `Page ${data.page} of ${state.historyPages} (${data.total} entries)`;
+    $('hs-prev').disabled = data.page <= 1;
+    $('hs-next').disabled = data.page >= state.historyPages;
+    setStatus('hs-status', '');
+  }
+  $('hs-refresh-btn').addEventListener('click', () => loadHistory(1));
+  $('hs-search').addEventListener('input', () => loadHistory(1));
+  $('hs-kind').addEventListener('change', () => loadHistory(1));
+  $('hs-actor').addEventListener('input', () => loadHistory(1));
+  $('hs-prev').addEventListener('click', () => { if (state.historyPage > 1) loadHistory(state.historyPage - 1); });
+  $('hs-next').addEventListener('click', () => { if (state.historyPage < state.historyPages) loadHistory(state.historyPage + 1); });
+  $('hs-clear-btn').addEventListener('click', async () => {
+    if (!confirm('Clear the entire saved history log for this playthrough?')) return;
+    const res = await fetch(`${API}?action=history_clear`, { method: 'POST', credentials: 'same-origin' });
+    const data = await res.json();
+    if (data.ok) { loadHistory(1); setStatus('hs-status', 'History log cleared.', 'ok'); }
   });
 
   loadList(1);

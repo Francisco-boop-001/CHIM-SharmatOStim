@@ -18,6 +18,10 @@ final class SceneStateTracker
     public const ACTIVE_SCENES_KEY = 'active_scenes';
     public const ORGASM_TIMESTAMPS_KEY = 'orgasm_turn_timestamps';
     public const SCENE_TURN_TIMESTAMPS_KEY = 'scene_turn_timestamps';
+    public const MID_BEAT_TIMESTAMPS_KEY = 'mid_beat_turn_timestamps';
+
+    /** @var array<string, int> */
+    private array $memoryMidBeatTimes = [];
 
     /** @var array<string, array<string, mixed>> Fallback in-memory mirror when no save is loaded in tests. */
     private array $memoryScenes = [];
@@ -49,6 +53,10 @@ final class SceneStateTracker
             'scene_name' => self::cleanString($payload['scene_name'] ?? '', 128),
             'tags' => self::cleanString($payload['act_summary'] ?? ($payload['tags'] ?? ''), 200),
             'mouth_busy_names' => self::extractLowerList($payload['mouth_busy_names'] ?? []),
+            'hotkey_started' => !empty($payload['hotkey_started']),
+            'npc_only' => !empty($payload['npc_only']),
+            'excitement_avg' => isset($payload['excitement_avg']) ? max(0, min(100, (int) $payload['excitement_avg'])) : 0,
+            'last_pulse_at' => 0,
             'updated_at' => $nowUnix > 0 ? $nowUnix : time(),
         ];
         $this->writeScenes($context, $scenes);
@@ -99,6 +107,12 @@ final class SceneStateTracker
         if (array_key_exists('mouth_busy_names', $payload)) {
             $existing['mouth_busy_names'] = self::extractLowerList($payload['mouth_busy_names']);
         }
+        if (array_key_exists('npc_only', $payload)) {
+            $existing['npc_only'] = !empty($payload['npc_only']);
+        }
+        if (isset($payload['excitement_avg']) && is_numeric($payload['excitement_avg'])) {
+            $existing['excitement_avg'] = max(0, min(100, (int) $payload['excitement_avg']));
+        }
         $existing['updated_at'] = $nowUnix > 0 ? $nowUnix : time();
 
         $scenes[$threadKey] = $existing;
@@ -128,12 +142,90 @@ final class SceneStateTracker
         $this->memoryScenes = [];
         $this->memoryOrgasmTimes = [];
         $this->memorySceneTurnTimes = [];
+        $this->memoryMidBeatTimes = [];
         try {
             $context->saveStore()->set(self::ACTIVE_SCENES_KEY, []);
             $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, []);
             $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, []);
+            $context->saveStore()->set(self::MID_BEAT_TIMESTAMPS_KEY, []);
         } catch (Throwable) {
             // No active save yet.
+        }
+    }
+
+    /**
+     * Updates an active scene's live excitement telemetry from scene_pulse.
+     *
+     * @param array<string, mixed> $event
+     */
+    public function recordScenePulse(PluginContext $context, array $event, int $nowUnix = 0): void
+    {
+        $payload = is_array($event['payload'] ?? null) ? $event['payload'] : [];
+        $threadKey = (string) (int) ($payload['thread_id'] ?? 0);
+        $scenes = $this->readScenes($context);
+        if (!isset($scenes[$threadKey]) || !is_array($scenes[$threadKey])) {
+            return;
+        }
+        if (isset($payload['excitement_avg']) && is_numeric($payload['excitement_avg'])) {
+            $scenes[$threadKey]['excitement_avg'] = max(0, min(100, (int) $payload['excitement_avg']));
+        }
+        if (array_key_exists('npc_only', $payload)) {
+            $scenes[$threadKey]['npc_only'] = !empty($payload['npc_only']);
+        }
+        if (array_key_exists('mouth_busy_names', $payload)) {
+            $scenes[$threadKey]['mouth_busy_names'] = self::extractLowerList($payload['mouth_busy_names']);
+        }
+        $scenes[$threadKey]['last_pulse_at'] = $nowUnix > 0 ? $nowUnix : time();
+        $this->writeScenes($context, $scenes);
+    }
+
+    public function markConsented(PluginContext $context, int $threadId): void
+    {
+        $threadKey = (string) $threadId;
+        $scenes = $this->readScenes($context);
+        if (isset($scenes[$threadKey]) && is_array($scenes[$threadKey])) {
+            $scenes[$threadKey]['hotkey_started'] = false;
+            $this->writeScenes($context, $scenes);
+        }
+    }
+
+    public function canTriggerMidSceneBeat(PluginContext $context, int $characterId, int $cooldownSeconds, int $nowUnix = 0): bool
+    {
+        if ($cooldownSeconds <= 0) {
+            return true;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->memoryMidBeatTimes;
+        try {
+            $stored = $context->saveStore()->get(self::MID_BEAT_TIMESTAMPS_KEY);
+            if (is_array($stored)) {
+                $times = $stored;
+            }
+        } catch (Throwable) {
+            // fallback
+        }
+        $last = (int) ($times[(string) $characterId] ?? 0);
+        return ($now - $last) >= $cooldownSeconds;
+    }
+
+    public function markMidSceneBeat(PluginContext $context, int $characterId, int $nowUnix = 0): void
+    {
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->memoryMidBeatTimes;
+        try {
+            $stored = $context->saveStore()->get(self::MID_BEAT_TIMESTAMPS_KEY);
+            if (is_array($stored)) {
+                $times = $stored;
+            }
+        } catch (Throwable) {
+            // fallback
+        }
+        $times[(string) $characterId] = $now;
+        $this->memoryMidBeatTimes = $times;
+        try {
+            $context->saveStore()->set(self::MID_BEAT_TIMESTAMPS_KEY, $times);
+        } catch (Throwable) {
+            // ignore
         }
     }
 
