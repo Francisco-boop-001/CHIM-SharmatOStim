@@ -1,4 +1,4 @@
-# Build Info — ShARMAT/OStim, Fertility & Skooma for CHIM 4 (v0.7.2)
+# Build Info — ShARMAT/OStim, Fertility & Skooma for CHIM 4 (v0.7.3)
 
 - **Build Date:** 2026-12-28
 - **Repository:** https://github.com/Francisco-boop-001/CHIM-SharmatOStim
@@ -16,4 +16,4 @@
   - Verified with Mutagen 0.52.0 overlay readback and independent raw struct parser
 - **Papyrus Scripts:** v0.7.0 (Caprica 0.3.0-workspace, 0 errors / 0 warnings in 423 ms, verify_pex_bytecode.py v0.7.0 PASSED: 0 CAST <array> None, 23/23 ModEvents, 10/10 context event types / 11 SendContextEvent call sites, 0 AIAgent* code refs)
 - **Omitted Intentionally:** CHIM_API.pex, CHIM_API.psc (owned by CHIM 4.0.0 Beta); no third-party scene prose or drug prompts bundled
-- **Status:** Offline-tested v0.7.2 release (live Skyrim SE + CHIM 4 verification still ahead)
+- **Status:** Offline-tested v0.7.3 release (live Skyrim SE + CHIM 4 verification still ahead)
