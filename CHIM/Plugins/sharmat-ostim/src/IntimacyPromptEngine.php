@@ -26,6 +26,7 @@ use Throwable;
 final class IntimacyPromptEngine
 {
     private SpeakStyleStore $styleStore;
+    private PromptRegistry $prompts;
     /** @var Closure(PluginContext): (?bool) */
     private Closure $playerNakedResolver;
 
@@ -43,8 +44,10 @@ final class IntimacyPromptEngine
         private readonly ?ArousalTracker $arousalTracker = null,
         private readonly ?WorkerLedger $workerLedger = null,
         ?callable $playerNakedResolver = null,
+        ?PromptRegistry $prompts = null,
     ) {
         $this->styleStore = $styleStore ?? new SpeakStyleStore();
+        $this->prompts = $prompts ?? new PromptRegistry();
         $this->playerNakedResolver = $playerNakedResolver !== null
             ? Closure::fromCallable($playerNakedResolver)
             : static function (PluginContext $ctx): ?bool {
@@ -133,7 +136,7 @@ final class IntimacyPromptEngine
         $npcLower = strtolower($npcName);
         $mouthBusyNames = is_array($scene['mouth_busy_names'] ?? null) ? $scene['mouth_busy_names'] : [];
         if ($npcLower !== '' && in_array($npcLower, $mouthBusyNames, true)) {
-            $lines[] = 'Your mouth is currently occupied by an oral or kissing act; keep reactions brief or muffled.';
+            $lines[] = $this->prompts->get($context, 'scene_mouth_busy');
         }
 
         // Optional OCum Ascended recent finish note
@@ -144,14 +147,11 @@ final class IntimacyPromptEngine
                 $who = trim((string) ($ocum['orgasmer_name'] ?? 'Someone'));
                 $area = trim((string) ($ocum['area'] ?? ''));
                 $target = trim((string) ($ocum['target_name'] ?? ''));
-                $note = "Recent finish (OCum): {$who} just finished";
-                if ($area !== '') {
-                    $note .= " ({$area})";
-                }
-                if ($target !== '') {
-                    $note .= " with {$target}";
-                }
-                $lines[] = $note . '. React naturally to the physical aftermath.';
+                $lines[] = $this->prompts->render($context, 'scene_ocum_finish', [
+                    'orgasmer' => $who,
+                    'area_clause' => $area !== '' ? " ({$area})" : '',
+                    'target_clause' => $target !== '' ? " with {$target}" : '',
+                ]);
             }
         }
 
@@ -186,11 +186,13 @@ final class IntimacyPromptEngine
                 $lines[] = 'Hidden desires unlocked by deep trust: ' . implode(', ', $unlockedSecret) . '.';
             }
             if ($matchedKinks !== []) {
-                $lines[] = 'This exact scene hits your preference for: ' . implode(', ', array_unique($matchedKinks)) . ' — let that heighten your reaction naturally.';
+                $lines[] = $this->prompts->render($context, 'scene_kink_match', [
+                    'kinks' => implode(', ', array_unique($matchedKinks)),
+                ]);
             }
 
             // Role/lifestyle overlays
-            foreach (self::roleOverlayLines($profile, $vector, $partners, true) as $rl) {
+            foreach ($this->roleOverlayLines($context, $profile, $vector, $partners, true) as $rl) {
                 $lines[] = $rl;
             }
         }
@@ -199,11 +201,14 @@ final class IntimacyPromptEngine
         if ($mem !== null) {
             $count = (int) ($mem['scene_count'] ?? 0);
             if ($count === 1) {
-                $lines[] = 'Continuity: This is your first intimate scene together in this playthrough.';
+                $lines[] = $this->prompts->get($context, 'scene_continuity_first');
             } elseif ($count >= 3) {
                 $favs = IntimacyMemory::favoriteActs($mem);
                 $favText = $favs !== [] ? ' (familiar favorites: ' . implode(', ', $favs) . ')' : '';
-                $lines[] = "Continuity: You have been intimate {$count} times before{$favText}.";
+                $lines[] = $this->prompts->render($context, 'scene_continuity_repeat', [
+                    'count' => $count,
+                    'favorites' => $favText,
+                ]);
             }
         }
 
@@ -214,11 +219,11 @@ final class IntimacyPromptEngine
                 $stage = (string) ($fert['stage'] ?? '');
                 $prog = (int) ($fert['progress'] ?? 0);
                 if ($stage === 'pregnant' && $prog >= 91) {
-                    $lines[] = 'Physical note: You are full term; be extremely gentle and mindful of the baby.';
+                    $lines[] = $this->prompts->get($context, 'scene_fertility_fullterm');
                 } elseif ($stage === 'pregnant' && $prog >= 34) {
-                    $lines[] = "Physical note: You are visibly pregnant ({$prog}%); be mindful of your belly and comfort.";
+                    $lines[] = $this->prompts->render($context, 'scene_fertility_pregnant', ['progress' => $prog]);
                 } elseif ($stage === 'cycle' && ($fert['cycle_phase'] ?? '') === 'ovulation') {
-                    $lines[] = 'Physical note: You are ovulating — heightened arousal and awareness that conception is possible.';
+                    $lines[] = $this->prompts->get($context, 'scene_fertility_ovulating');
                 }
             }
         }
@@ -252,7 +257,10 @@ final class IntimacyPromptEngine
             $climaxed = ((int) ($mem['last_climax_at'] ?? 0)) >= ((int) ($mem['last_scene_at'] ?? 0) - 60)
                 && ((int) ($mem['last_climax_at'] ?? 0)) > 0;
             $desc = $lastSummary !== '' ? $lastSummary : $lastLabel;
-            $line = "Afterglow: You just finished being intimate ({$desc})" . ($climaxed ? ' and you reached climax.' : '.');
+            $line = $this->prompts->render($context, 'afterglow_banner', [
+                'scene' => $desc,
+                'climax_clause' => $climaxed ? ' and you reached climax.' : '.',
+            ]);
             if ($profile !== null) {
                 $styleRec = $this->styleStore->get($context, (string) ($profile['speak_style'] ?? 'passionate'));
                 if ($styleRec !== null && trim((string) ($styleRec['pillow_talk_prompt'] ?? '')) !== '') {
@@ -271,7 +279,7 @@ final class IntimacyPromptEngine
             if ($refAt > 0 && ($now - $refAt) <= $afterglowWindow) {
                 $hasRecentRefusal = true;
                 $reason = trim((string) ($mem['last_refusal_reason'] ?? 'declined'));
-                $lines[] = "Recent refusal: You recently turned down an intimate advance ({$reason}). Stay consistent unless the mood genuinely shifts.";
+                $lines[] = $this->prompts->render($context, 'recent_refusal', ['reason' => $reason]);
             }
         }
 
@@ -285,9 +293,13 @@ final class IntimacyPromptEngine
             $arousal = (int) ($arousalState['arousal'] ?? 0);
             $isUndressed = (bool) ($arousalState['is_undressed'] ?? false);
             if ($arousalEnabled && $arousal >= 30) {
-                $descLevel = ArousalTracker::describeLevel($arousal);
+                $descKey = $arousal >= 80 ? 'arousal_desc_eager' : ($arousal >= 55 ? 'arousal_desc_flushed' : 'arousal_desc_warm');
+                $descLevel = $this->prompts->get($context, $descKey);
                 if ($descLevel !== '') {
-                    $lines[] = "Physical state: You feel {$descLevel} (arousal {$arousal}/100).";
+                    $lines[] = $this->prompts->render($context, 'arousal_state', [
+                        'level_text' => $descLevel,
+                        'arousal' => $arousal,
+                    ]);
                 }
             }
         }
@@ -296,7 +308,7 @@ final class IntimacyPromptEngine
         $nudityEnabled = self::safeBool($context, 'enable_nudity_awareness', false);
         if ($nudityEnabled) {
             if ($isUndressed) {
-                $lines[] = 'State: You are currently undressed outside a scene — let your posture, voice, and attitude reflect it.';
+                $lines[] = $this->prompts->get($context, 'npc_undressed_self');
             }
             $playerNaked = ($this->playerNakedResolver)($context);
             if ($playerNaked === true) {
@@ -307,11 +319,11 @@ final class IntimacyPromptEngine
                     || (bool) $context->setting('open_mode');
                 $isWorker = !empty($profile['is_worker']);
                 if ($maxNeg >= $maxNegBlock) {
-                    $lines[] = 'Notice: The player is standing naked in front of you. React with sharp disgust, offense, or hostility.';
+                    $lines[] = $this->prompts->get($context, 'player_naked_hostile');
                 } elseif ($isWorker) {
-                    $lines[] = 'Notice: The player is naked in front of you. React with professional poise — flirtatiously noting your terms if unpaid.';
+                    $lines[] = $this->prompts->get($context, 'player_naked_worker');
                 } elseif ($attracted) {
-                    $lines[] = 'Notice: The player is naked in front of you. React with genuine heat, teasing, or appreciation in character.';
+                    $lines[] = $this->prompts->get($context, 'player_naked_attracted');
                     if ($this->arousalTracker !== null && $payload->npcCharacterId !== null && $arousalEnabled) {
                         $decay = (float) self::safeInt($context, 'arousal_decay_per_hour', 15);
                         $this->arousalTracker->addGain(
@@ -327,7 +339,7 @@ final class IntimacyPromptEngine
                         );
                     }
                 } else {
-                    $lines[] = 'Notice: The player is naked in front of you. React naturally with surprise, embarrassment, dry amusement, or disapproval.';
+                    $lines[] = $this->prompts->get($context, 'player_naked_neutral');
                 }
             }
         }
@@ -344,13 +356,15 @@ final class IntimacyPromptEngine
                 $namesList = implode(', ', array_slice($w['names'], 0, 4));
                 $pref = strtolower(trim((string) ($profile['privacy_preference'] ?? 'discreet')));
                 if ($pref === 'exhibitionist') {
-                    $lines[] = "Privacy: {$namesList} nearby — the possibility of being seen excites you.";
+                    $lines[] = $this->prompts->render($context, 'privacy_exhibitionist', ['names' => $namesList]);
                 } elseif ($pref === 'opportunistic') {
-                    $lines[] = $witnessCount >= 3
-                        ? "Privacy: Too many people nearby ({$namesList}) — find somewhere quieter before getting intimate."
-                        : "Privacy: {$namesList} nearby — the risk of being caught adds quiet tension; keep voices low.";
+                    $lines[] = $this->prompts->render(
+                        $context,
+                        $witnessCount >= 3 ? 'privacy_opportunistic_crowd' : 'privacy_opportunistic_low',
+                        ['names' => $namesList],
+                    );
                 } else {
-                    $lines[] = "Privacy: {$namesList} nearby — wait until you are alone before stripping or getting intimate.";
+                    $lines[] = $this->prompts->render($context, 'privacy_discreet', ['names' => $namesList]);
                 }
             }
         }
@@ -376,13 +390,23 @@ final class IntimacyPromptEngine
                 $type = str_replace('_', ' ', (string) ($profile['worker_type'] ?? 'courtesan'));
                 $disc = !empty($ws['discount_applied']) ? " (discounted from {$ws['base_price']}g)" : '';
                 if (($ws['status'] ?? '') === 'paid') {
-                    $workerLine = "Role: Adult {$type} — PAID IN FULL ({$ws['paid_gold']}g received). You are ready to proceed whenever they are.";
+                    $workerLine = $this->prompts->render($context, 'worker_paid', ['type' => $type, 'paid' => $ws['paid_gold']]);
                 } elseif (($ws['status'] ?? '') === 'waived') {
-                    $workerLine = "Role: Adult {$type} — you waived your fee out of fondness for this session.";
+                    $workerLine = $this->prompts->render($context, 'worker_waived', ['type' => $type]);
                 } elseif (($ws['status'] ?? '') === 'partial') {
-                    $workerLine = "Role: Adult {$type} — PARTIAL PAYMENT ({$ws['paid_gold']}g paid, {$ws['remaining_gold']}g still owed out of {$ws['effective_price']}g{$disc}). Hold off on sex until the rest is paid.";
+                    $workerLine = $this->prompts->render($context, 'worker_partial', [
+                        'type' => $type,
+                        'paid' => $ws['paid_gold'],
+                        'remaining' => $ws['remaining_gold'],
+                        'price' => $ws['effective_price'],
+                        'discount' => $disc,
+                    ]);
                 } else {
-                    $workerLine = "Role: Adult {$type} — UNPAID (rate: {$ws['effective_price']}g{$disc}). You expect payment upfront unless you genuinely waive your fee.";
+                    $workerLine = $this->prompts->render($context, 'worker_unpaid', [
+                        'type' => $type,
+                        'price' => $ws['effective_price'],
+                        'discount' => $disc,
+                    ]);
                 }
             }
 
@@ -395,7 +419,7 @@ final class IntimacyPromptEngine
                 if ($workerLine !== null) {
                     $lines[] = $workerLine;
                 }
-                foreach (self::roleOverlayLines($profile, $vector, '', false, $workerLine === null) as $rl) {
+                foreach ($this->roleOverlayLines($context, $profile, $vector, '', false, $workerLine === null) as $rl) {
                     $lines[] = $rl;
                 }
             }
@@ -411,14 +435,14 @@ final class IntimacyPromptEngine
             $openMode = (bool) $context->setting('open_mode');
             $isAsexual = strtolower((string) ($profile['orientation'] ?? '')) === 'asexual';
             if (!$isAsexual && $maxNeg < $maxNegBlock && ($desire >= $minKiss || $arousal >= 35 || $isBold || $openMode)) {
-                $lines[] = 'Initiative: If the moment feels right, do not always wait to be asked — flirt openly, lean closer, or make the first move in your own voice.';
+                $lines[] = $this->prompts->get($context, 'courtship_initiative');
             }
         }
 
         if ((bool) $context->setting('open_mode')) {
-            $lines[] = 'World mood: Open desire mode is active — attraction flows freely between consenting adults, though personal taste and boundaries still apply.';
+            $lines[] = $this->prompts->get($context, 'world_open_mode');
         } elseif ((bool) $context->setting('bold_mode')) {
-            $lines[] = 'World mood: Attraction moves quickly — flirtation and intimacy require less formal courtship, though dislike or hard limits still refuse.';
+            $lines[] = $this->prompts->get($context, 'world_bold_mode');
         }
 
         return $lines;
@@ -488,7 +512,7 @@ final class IntimacyPromptEngine
      * @param array<string, int>|null $vector
      * @return list<string>
      */
-    private static function roleOverlayLines(array $profile, ?array $vector, string $partners, bool $inScene, bool $includeWorkerLine = true): array
+    private function roleOverlayLines(PluginContext $context, array $profile, ?array $vector, string $partners, bool $inScene, bool $includeWorkerLine = true): array
     {
         $lines = [];
 
@@ -540,7 +564,9 @@ final class IntimacyPromptEngine
                     }
                 }
                 if (!$spousePresent) {
-                    $lines[] = 'Relationship note: You are married to ' . implode(', ', $spouses) . ' — let guilt, secrecy, defiance, or boldness color this moment.';
+                    $lines[] = $this->prompts->render($context, 'scene_married_affair', [
+                        'spouses' => implode(', ', $spouses),
+                    ]);
                 }
             }
         }

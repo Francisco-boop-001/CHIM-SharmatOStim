@@ -58,6 +58,7 @@ final class SharmatOStimPlugin implements PluginInterface
     private SpeakStyleStore $styleStore;
     private ArousalTracker $arousalTracker;
     private WorkerLedger $workerLedger;
+    private PromptRegistry $promptRegistry;
 
     /** @var array<string, mixed>|null Active NPC Skooma state correlated within the current dialogue HTTP request for tts.text. */
     private ?array $activeTurnSkoomaState = null;
@@ -78,10 +79,12 @@ final class SharmatOStimPlugin implements PluginInterface
         ?SpeakStyleStore $styleStore = null,
         ?ArousalTracker $arousalTracker = null,
         ?WorkerLedger $workerLedger = null,
+        ?PromptRegistry $promptRegistry = null,
     ) {
         $this->styleStore = $styleStore ?? new SpeakStyleStore();
         $this->arousalTracker = $arousalTracker ?? new ArousalTracker();
         $this->workerLedger = $workerLedger ?? new WorkerLedger();
+        $this->promptRegistry = $promptRegistry ?? new PromptRegistry();
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
         $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
         $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog();
@@ -90,7 +93,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->lineageReader = $lineageReader ?? new FertilityLineageReader();
         $this->profileStore = $profileStore ?? new IntimacyProfileStore();
         $this->intimacyMemory = $intimacyMemory ?? new IntimacyMemory();
-        $this->profileGenerator = $profileGenerator ?? new IntimacyProfileGenerator($this->profileStore, null, $this->styleStore);
+        $this->profileGenerator = $profileGenerator ?? new IntimacyProfileGenerator($this->profileStore, null, $this->styleStore, $this->promptRegistry);
         $this->promptEngine = $promptEngine ?? new IntimacyPromptEngine(
             $this->sceneTracker,
             $this->sceneCatalog,
@@ -101,6 +104,8 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->styleStore,
             $this->arousalTracker,
             $this->workerLedger,
+            null,
+            $this->promptRegistry,
         );
         $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker();
         $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore();
@@ -119,6 +124,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->skoomaTracker,
             $this->arousalTracker,
             $this->workerLedger,
+            $this->promptRegistry,
         ) as $action) {
             $registrar->action($action);
         }
@@ -206,6 +212,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->registerSkoomaRoutes($registrar, $context);
         $this->registerSpeakStyleRoutes($registrar, $context);
         $this->registerArousalAndWorkerRoutes($registrar, $context);
+        $this->registerPromptRoutes($registrar, $context);
     }
 
     /**
@@ -277,7 +284,7 @@ final class SharmatOStimPlugin implements PluginInterface
                 $this->dispatchCravingBark(
                     $context,
                     $cid,
-                    'You went through with an intimate scene during skooma withdrawal expecting skooma, and the player never paid you. Call them out sharply and refuse further bargains until paid upfront.',
+                    $this->promptRegistry->get($context, 'skooma_stiffed_bark'),
                     $nowUnix,
                     bypassCooldown: true,
                 );
@@ -729,7 +736,7 @@ final class SharmatOStimPlugin implements PluginInterface
                     'hours_left' => (string) ($playerState['hours_left'] ?? 0),
                 ]);
                 if ($npcStage >= 3) {
-                    $lines[] = 'Seeing them high sharpens your own craving — you cannot help eyeing whether they have a spare bottle.';
+                    $lines[] = $this->promptRegistry->get($context, 'skooma_player_high_craving');
                 }
             }
         }
@@ -901,8 +908,10 @@ final class SharmatOStimPlugin implements PluginInterface
 
         $detail = trim($payload->detail);
         $reasonText = $detail !== '' ? $detail : 'the action could not start right now';
-        $instruction = "Your attempted {$payload->action} action could not be completed ({$reasonText}). "
-            . 'React briefly in character to the interruption without inventing a scene that did not start.';
+        $instruction = $this->promptRegistry->render($context, 'action_failed_followup', [
+            'action' => $payload->action,
+            'reason' => $reasonText,
+        ]);
 
         return $payload->followUp($instruction, maxWords: 30);
     }
@@ -978,21 +987,21 @@ final class SharmatOStimPlugin implements PluginInterface
         $styleId = $profile !== null ? (string) ($profile['speak_style'] ?? 'passionate') : 'passionate';
         $styleRec = $this->styleStore->get($context, $styleId);
         $profanity = $profile !== null ? (string) ($profile['profanity_level'] ?? 'moderate') : 'moderate';
-        $profCue = match ($profanity) {
-            'clean' => 'Keep language clean without profanity.',
-            'mild' => 'Light earthy phrasing only; minimal profanity.',
-            'explicit' => 'Do not hold back explicit language or profanity.',
-            default => 'Natural adult tone; moderate profanity if it fits.',
-        };
+        $profCue = $this->promptRegistry->get($context, match ($profanity) {
+            'clean' => 'profanity_clean',
+            'mild' => 'profanity_mild',
+            'explicit' => 'profanity_explicit',
+            default => 'profanity_moderate',
+        });
 
         $parts = [];
         if ($role === 'partner') {
-            $parts[] = trim((string) ($styleRec['partner_climax_prompt'] ?? 'React breathlessly in character as your partner climaxes.'));
+            $parts[] = trim((string) ($styleRec['partner_climax_prompt'] ?? '')) ?: $this->promptRegistry->get($context, 'climax_partner_fallback');
             if ($profile !== null && trim((string) ($profile['speak_style_notes'] ?? '')) !== '') {
                 $parts[] = 'Voice note: ' . trim((string) $profile['speak_style_notes']);
             }
         } else {
-            $parts[] = trim((string) ($styleRec['climax_prompt'] ?? 'Give a brief, natural, in-character climax reaction.'));
+            $parts[] = trim((string) ($styleRec['climax_prompt'] ?? '')) ?: $this->promptRegistry->get($context, 'climax_self_fallback');
             if ($profile !== null && trim((string) ($profile['climax_style'] ?? '')) !== '') {
                 $parts[] = 'Personal signature: ' . trim((string) $profile['climax_style']);
             }
@@ -1047,15 +1056,15 @@ final class SharmatOStimPlugin implements PluginInterface
 
         [$instruction, $situation] = match ($payload->eventType) {
             self::EVENT_FERTILITY_LABOR => [
-                'Express the immediate pain, urgency, and emotion of going into labor right now.',
+                $this->promptRegistry->get($context, 'fertility_turn_labor'),
                 'You just went into labor and are giving birth.',
             ],
             self::EVENT_FERTILITY_BABY_STRESS => [
-                'Express genuine fear and urgency for your unborn or infant child in danger.',
+                $this->promptRegistry->get($context, 'fertility_turn_stress'),
                 'Your baby is in danger' . ($health !== null ? " (health {$health}%)" : '') . ($cause !== '' ? " from {$cause}." : '.'),
             ],
             default => [
-                'Express sincere grief and shock over the loss in character.',
+                $this->promptRegistry->get($context, 'fertility_turn_loss'),
                 'You suffered a pregnancy or infant loss' . ($cause !== '' ? " ({$cause})." : '.'),
             ],
         };
@@ -1320,7 +1329,7 @@ final class SharmatOStimPlugin implements PluginInterface
                     $sent = $this->dispatchCravingBark(
                         $context,
                         $cid,
-                        'You just went through with an intimate scene during skooma withdrawal expecting skooma in return and have not been paid yet. Demand the bottle right now.',
+                        $this->promptRegistry->get($context, 'skooma_owed_bark'),
                         $nowUnix,
                         bypassCooldown: true,
                     );
@@ -1406,6 +1415,95 @@ final class SharmatOStimPlugin implements PluginInterface
                 $this->workerLedger->resetActor($context, $cid, $name);
             }
             return new ApiResponse(200, ['ok' => true, 'worker_ledger' => $this->workerLedger->getState($context, $cid, $name, $profile, null, false, $window)]);
+        });
+    }
+
+    /**
+     * Registers REST routes for editable prompts and portable customization preset export/import.
+     */
+    private function registerPromptRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'prompts', function () use ($context): ApiResponse {
+            return new ApiResponse(200, [
+                'ok' => true,
+                'categories' => PromptRegistry::categories(),
+                'items' => $this->promptRegistry->listForUi($context),
+                'fertility_prompts' => $this->fertilityPrompts->getAll($context),
+                'skooma_prompts' => $this->skoomaPrompts->getAll($context),
+            ]);
+        });
+
+        $registrar->route('POST', 'prompts', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid JSON']);
+            }
+            $updates = is_array($body['updates'] ?? null) ? $body['updates'] : $body;
+            $overrides = $this->promptRegistry->saveOverrides($context, $updates);
+            return new ApiResponse(200, [
+                'ok' => true,
+                'overrides' => $overrides,
+                'items' => $this->promptRegistry->listForUi($context),
+            ]);
+        });
+
+        $registrar->route('DELETE', 'prompts/{key}', function (PluginRoute $route) use ($context): ApiResponse {
+            $key = trim((string) ($route->params['key'] ?? ''));
+            if ($key === '') {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Missing key']);
+            }
+            $this->promptRegistry->resetKey($context, $key);
+            return new ApiResponse(200, ['ok' => true, 'key' => $key]);
+        });
+
+        $registrar->route('GET', 'customizations/export', function () use ($context): ApiResponse {
+            return new ApiResponse(200, [
+                'ok' => true,
+                'version' => '0.9.0',
+                'exported_at' => gmdate('c'),
+                'prompt_overrides' => $this->promptRegistry->getOverrides($context),
+                'fertility_prompts' => $this->fertilityPrompts->getAll($context),
+                'skooma_prompts' => $this->skoomaPrompts->getAll($context),
+                'skooma_match_terms' => $this->skoomaPrompts->getMatchTerms($context),
+                'speak_styles' => array_values($this->styleStore->all($context)),
+                'tag_banks' => $this->profileStore->getTagBanks($context),
+            ]);
+        });
+
+        $registrar->route('POST', 'customizations/import', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json();
+            if ($body === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Invalid JSON']);
+            }
+            $counts = ['prompts' => 0, 'fertility' => 0, 'skooma' => 0, 'styles' => 0, 'tag_banks' => 0];
+            if (is_array($body['prompt_overrides'] ?? null)) {
+                $res = $this->promptRegistry->saveOverrides($context, $body['prompt_overrides']);
+                $counts['prompts'] = count($res);
+            }
+            if (is_array($body['fertility_prompts'] ?? null)) {
+                $this->fertilityPrompts->save($context, $body['fertility_prompts']);
+                $counts['fertility'] = count($body['fertility_prompts']);
+            }
+            if (is_array($body['skooma_prompts'] ?? null)) {
+                $this->skoomaPrompts->save($context, $body['skooma_prompts']);
+                $counts['skooma'] = count($body['skooma_prompts']);
+            }
+            if (is_array($body['skooma_match_terms'] ?? null)) {
+                $this->skoomaPrompts->saveMatchTerms($context, $body['skooma_match_terms']);
+            }
+            if (is_array($body['speak_styles'] ?? null)) {
+                foreach ($body['speak_styles'] as $style) {
+                    if (is_array($style) && !empty($style['id'])) {
+                        $this->styleStore->saveStyle($context, $style);
+                        $counts['styles']++;
+                    }
+                }
+            }
+            if (is_array($body['tag_banks'] ?? null)) {
+                $this->profileStore->saveTagBanks($context, $body['tag_banks']);
+                $counts['tag_banks'] = 1;
+            }
+            return new ApiResponse(200, ['ok' => true, 'imported' => $counts]);
         });
     }
 
@@ -1511,7 +1609,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $styleRec = $this->styleStore->get($context, $styleKey);
             $profanity = $profile !== null ? (string) ($profile['profanity_level'] ?? 'moderate') : 'moderate';
             $parts = [
-                "The position just shifted to: {$sceneDesc}. React briefly in the moment (one short line, no narration).",
+                $this->promptRegistry->render($context, 'scene_change_turn', ['scene' => $sceneDesc]),
             ];
             if ($styleRec !== null && trim((string) ($styleRec['scene_prompt'] ?? '')) !== '') {
                 $parts[] = 'Voice: ' . trim((string) $styleRec['scene_prompt']);
@@ -1566,7 +1664,7 @@ final class SharmatOStimPlugin implements PluginInterface
             $styleKey = $profile !== null ? (string) ($profile['speak_style'] ?? 'passionate') : 'passionate';
             $styleRec = $this->styleStore->get($context, $styleKey);
             $parts = [
-                "You just finished being intimate ({$desc}). Share one natural, breathless pillow-talk line right after the scene ends.",
+                $this->promptRegistry->render($context, 'scene_pillow_talk_turn', ['scene' => $desc]),
             ];
             if ($styleRec !== null && trim((string) ($styleRec['pillow_talk_prompt'] ?? '')) !== '') {
                 $parts[] = trim((string) $styleRec['pillow_talk_prompt']);

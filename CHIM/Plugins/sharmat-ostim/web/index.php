@@ -167,6 +167,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     <button type="button" class="so-tab" data-tab="profiles">NPC Profiles</button>
     <button type="button" class="so-tab" data-tab="fertility">Fertility &amp; Pregnancy</button>
     <button type="button" class="so-tab" data-tab="skooma">Skooma &amp; Substances</button>
+    <button type="button" class="so-tab" data-tab="prompts">Prompts &amp; Tuning</button>
   </div>
 
   <!-- ==================== TAB 1: OSTIM SCENES ==================== -->
@@ -516,6 +517,70 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       </div>
     </div>
   </div>
+
+  <!-- ==================== TAB 5: PROMPTS & TUNING STUDIO ==================== -->
+  <div id="so-panel-prompts" class="so-panel">
+    <style>
+      .pr-studio { display: grid; grid-template-columns: 235px minmax(0, 1fr); gap: 14px; align-items: start; }
+      @media (max-width: 820px) { .pr-studio { grid-template-columns: 1fr; } }
+      .pr-nav { background: #141824; border: 1px solid #2b3248; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 10px; }
+      .pr-cat-btn {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+        text-align: left; background: transparent; border: 1px solid transparent; color: #c9d1e6;
+        border-radius: 7px; padding: 8px 10px; font-size: 0.84rem; cursor: pointer;
+      }
+      .pr-cat-btn:hover { background: #1d2336; }
+      .pr-cat-btn.active { background: #263156; border-color: #4a63d8; color: #fff; font-weight: 600; }
+      .pr-cat-count { font-size: 0.72rem; color: #95a0be; white-space: nowrap; }
+      .pr-cat-count.mod { color: #7ce3a2; font-weight: 600; }
+      .pr-card { background: #141824; border: 1px solid #2b3248; border-radius: 9px; padding: 12px 14px; margin-bottom: 10px; }
+      .pr-card.is-custom { border-color: #3a6b52; }
+      .pr-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+      .pr-card-title { font-size: 0.92rem; font-weight: 600; color: #f0f3fc; }
+      .pr-key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; color: #8fb0ff; }
+      .pr-desc { font-size: 0.8rem; color: #9aa4be; margin: 0 0 8px; }
+      .pr-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+      .pr-chip {
+        background: #1c243b; border: 1px solid #334066; color: #b7c8ff; border-radius: 999px;
+        padding: 2px 8px; font-size: 0.72rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; cursor: pointer;
+      }
+      .pr-chip:hover { background: #2b3759; color: #fff; }
+      .pr-preview { margin-top: 8px; background: #0f131f; border: 1px dashed #323c59; border-radius: 6px; padding: 7px 10px; font-size: 0.8rem; color: #cdd6ef; display: none; white-space: pre-wrap; }
+    </style>
+
+    <div class="so-card">
+      <div class="so-row" style="justify-content:space-between;">
+        <div class="so-row" style="flex:1;">
+          <input id="pr-search" class="so-input" type="search" placeholder="Search all prompts, cues, actions, or keys..." style="max-width:320px;">
+          <label class="so-check"><input type="checkbox" id="pr-mod-only"> Modified only</label>
+        </div>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-primary so-btn-sm" id="pr-save-cat-btn">Save Category</button>
+          <button type="button" class="so-btn so-btn-sm" id="pr-reset-cat-btn">Reset Category</button>
+          <a class="so-btn so-btn-sm" href="<?= $apiUrl ?>?action=export_customizations" download="sharmat-ostim-customizations.json">Export Preset JSON</a>
+          <label class="so-btn so-btn-sm">
+            Import Preset JSON
+            <input type="file" id="pr-import-file" class="so-file-hidden" accept=".json,application/json">
+          </label>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="pr-reset-all-btn">Reset All</button>
+        </div>
+      </div>
+      <div class="so-status" id="pr-status"></div>
+    </div>
+
+    <div class="pr-studio">
+      <nav class="pr-nav" id="pr-cat-nav">
+        <div style="color:#959eb8;font-size:0.82rem;padding:8px;">Loading categories...</div>
+      </nav>
+      <div>
+        <div id="pr-cat-header" class="so-card" style="padding:10px 14px;margin-bottom:10px;">
+          <strong id="pr-cat-title" style="color:#f4f6fc;">Prompts &amp; Tuning</strong>
+          <div id="pr-cat-desc" style="font-size:0.82rem;color:#9aa4be;margin-top:2px;">Select a category on the left to inspect and edit every prompt, action description, and turn cue.</div>
+        </div>
+        <div id="pr-list"></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -524,7 +589,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   if (!root) return;
   const API = root.dataset.api;
   const SETTINGS_API = root.dataset.settingsApi || '';
-  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, genModelLoaded: false, npcItems: [] };
+  const state = { page: 1, pages: 1, perPage: 40, items: [], fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, genModelLoaded: false, npcItems: [], promptCats: [], promptItems: [], activePromptCat: 'in_scene' };
   const $ = (id) => document.getElementById(id);
 
   function esc(v) {
@@ -552,6 +617,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         loadSpeakStyles();
       } else if (target === 'skooma' && !state.skoomaLoaded) {
         loadSkooma();
+      } else if (target === 'prompts' && !state.promptsLoaded) {
+        loadPromptsStudio();
       }
     });
   });
@@ -1413,6 +1480,232 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     if (data.ok) {
       renderSkoomaPrompts(data.prompts || {}, data.match_terms || []);
       setStatus('sk-prompt-status', 'Reset to built-in defaults.', 'ok');
+    }
+  });
+
+  // ---- Prompts & Tuning Studio (v0.9.0) ----
+  const PR_SAMPLES = {
+    orgasmer: 'Hawke', area_clause: ' (thighs)', target_clause: ' with Twilla',
+    kinks: 'praise, gentle biting', count: '4', favorites: ' (familiar favorites: kiss, missionary)',
+    spouses: 'Lydia', progress: '68', scene: 'Missionary embrace on bed', action: 'StartSex',
+    reason: 'too tired right now', climax_clause: ' and you reached climax.',
+    level_text: 'flushed and visibly aroused', arousal: '64', names: 'Uthgerd, Lydia',
+    type: 'courtesan', price: '100', paid: '40', remaining: '60', discount: ' (discounted from 120g)',
+    npc: 'Twilla', player: 'Hawke', father: 'Hawke', mother: 'Twilla', recovery_day: '2',
+    cause: 'cold weather', health: '75', substance: 'Skooma', hours_left: '4.5', item: 'skooma',
+  };
+
+  function prRenderSample(text, store) {
+    return String(text || '').replace(/\{\{?([a-z_]+)\}?\}/gi, (m, k) => (k in PR_SAMPLES ? PR_SAMPLES[k] : m));
+  }
+
+  async function loadPromptsStudio() {
+    setStatus('pr-status', 'Loading prompt catalog...');
+    const res = await fetch(`${API}?action=prompts_catalog`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok) { setStatus('pr-status', data.error || 'Could not load prompts.', 'err'); return; }
+    state.promptsLoaded = true;
+    state.promptCats = Array.isArray(data.categories) ? data.categories : [];
+    state.promptItems = Array.isArray(data.items) ? data.items : [];
+    if (state.promptCats.length && !state.promptCats.some((c) => c.id === state.activePromptCat)) {
+      state.activePromptCat = state.promptCats[0].id;
+    }
+    renderPromptNav();
+    renderPromptList();
+    const totalMod = state.promptItems.filter((it) => it.customized).length;
+    setStatus('pr-status', `${state.promptItems.length} editable prompts loaded (${totalMod} customized).`, 'ok');
+  }
+
+  function renderPromptNav() {
+    const nav = $('pr-cat-nav');
+    const html = state.promptCats.map((c) => {
+      const catItems = state.promptItems.filter((it) => it.category === c.id);
+      const modCount = catItems.filter((it) => it.customized).length;
+      const badge = modCount > 0 ? `${modCount}/${catItems.length}` : `${catItems.length}`;
+      return `<button type="button" class="pr-cat-btn ${c.id === state.activePromptCat ? 'active' : ''}" data-pr-cat="${esc(c.id)}">`
+        + `<span>${esc(c.label)}</span>`
+        + `<span class="pr-cat-count ${modCount > 0 ? 'mod' : ''}">${esc(badge)}</span>`
+        + `</button>`;
+    }).join('');
+    nav.innerHTML = html + `<div style="border-top:1px solid #262e45;margin-top:6px;padding-top:6px;">`
+      + `<button type="button" class="pr-cat-btn" id="pr-jump-styles"><span>Speak Styles (20 × 4)</span><span class="pr-cat-count">→</span></button>`
+      + `</div>`;
+    nav.querySelectorAll('[data-pr-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.activePromptCat = btn.dataset.prCat;
+        renderPromptNav();
+        renderPromptList();
+      });
+    });
+    const jump = $('pr-jump-styles');
+    if (jump) {
+      jump.addEventListener('click', () => {
+        const tabBtn = document.querySelector('.so-tab[data-tab="profiles"]');
+        if (tabBtn) tabBtn.click();
+      });
+    }
+  }
+
+  function renderPromptList() {
+    const q = ($('pr-search').value || '').trim().toLowerCase();
+    const modOnly = $('pr-mod-only').checked;
+    const cat = state.promptCats.find((c) => c.id === state.activePromptCat);
+    $('pr-cat-title').textContent = q ? `Search results for "${q}"` : (cat ? cat.label : 'Prompts');
+    $('pr-cat-desc').textContent = q ? 'Filtering across all categories.' : (cat ? cat.description : '');
+
+    const filtered = state.promptItems.filter((it) => {
+      if (modOnly && !it.customized) return false;
+      if (q) {
+        return it.key.toLowerCase().includes(q)
+          || it.label.toLowerCase().includes(q)
+          || (it.description || '').toLowerCase().includes(q)
+          || (it.value || '').toLowerCase().includes(q);
+      }
+      return it.category === state.activePromptCat;
+    });
+
+    if (!filtered.length) {
+      $('pr-list').innerHTML = '<div class="so-card" style="color:#959eb8;">No matching prompts.</div>';
+      return;
+    }
+
+    $('pr-list').innerHTML = filtered.map((it) => {
+      const wrap = it.store === 'registry' ? ['{', '}'] : ['{{', '}}'];
+      const chips = (it.placeholders || []).map((p) =>
+        `<button type="button" class="pr-chip" data-pr-insert="${esc(wrap[0] + p + wrap[1])}" data-pr-key="${esc(it.key)}">${esc(wrap[0] + p + wrap[1])}</button>`
+      ).join('');
+      const rows = it.key === 'profile_generator_system' ? 14 : 3;
+      return `<div class="pr-card ${it.customized ? 'is-custom' : ''}" data-pr-card="${esc(it.key)}" data-pr-store="${esc(it.store)}">`
+        + `<div class="pr-card-head">`
+        + `<div><span class="pr-card-title">${esc(it.label)}</span> <span class="pr-key">${esc(it.key)}</span></div>`
+        + `<div class="so-row">${it.customized ? '<span class="so-badge custom">Customized</span>' : '<span class="so-badge">Default</span>'}</div>`
+        + `</div>`
+        + `<p class="pr-desc">${esc(it.description || '')}</p>`
+        + (chips ? `<div class="pr-chips">${chips}</div>` : '')
+        + `<textarea class="so-textarea" rows="${rows}" data-pr-ta="${esc(it.key)}" data-pr-store="${esc(it.store)}">${esc(it.value)}</textarea>`
+        + `<div class="so-row" style="margin-top:8px;">`
+        + `<button type="button" class="so-btn so-btn-primary so-btn-sm" data-pr-save="${esc(it.key)}" data-pr-store="${esc(it.store)}">Save</button>`
+        + `<button type="button" class="so-btn so-btn-sm" data-pr-prev="${esc(it.key)}" data-pr-store="${esc(it.store)}">Preview</button>`
+        + `<button type="button" class="so-btn so-btn-danger so-btn-sm" data-pr-reset="${esc(it.key)}" data-pr-store="${esc(it.store)}">Reset</button>`
+        + `</div>`
+        + `<div class="pr-preview" data-pr-prevbox="${esc(it.key)}"></div>`
+        + `</div>`;
+    }).join('');
+  }
+
+  $('pr-search').addEventListener('input', renderPromptList);
+  $('pr-mod-only').addEventListener('change', renderPromptList);
+
+  $('pr-list').addEventListener('click', async (e) => {
+    const ins = e.target.closest('[data-pr-insert]');
+    if (ins) {
+      const ta = $('pr-list').querySelector(`[data-pr-ta="${CSS.escape(ins.dataset.prKey)}"]`);
+      if (ta) {
+        const start = ta.selectionStart || ta.value.length;
+        const end = ta.selectionEnd || ta.value.length;
+        const tok = ins.dataset.prInsert;
+        ta.value = ta.value.slice(0, start) + tok + ta.value.slice(end);
+        ta.focus();
+        ta.selectionStart = ta.selectionEnd = start + tok.length;
+      }
+      return;
+    }
+    const prevBtn = e.target.closest('[data-pr-prev]');
+    if (prevBtn) {
+      const k = prevBtn.dataset.prPrev;
+      const ta = $('pr-list').querySelector(`[data-pr-ta="${CSS.escape(k)}"]`);
+      const box = $('pr-list').querySelector(`[data-pr-prevbox="${CSS.escape(k)}"]`);
+      if (ta && box) {
+        const showing = box.style.display === 'block';
+        box.style.display = showing ? 'none' : 'block';
+        if (!showing) box.textContent = prRenderSample(ta.value, prevBtn.dataset.prStore);
+      }
+      return;
+    }
+    const saveBtn = e.target.closest('[data-pr-save]');
+    if (saveBtn) {
+      const k = saveBtn.dataset.prSave;
+      const store = saveBtn.dataset.prStore;
+      const ta = $('pr-list').querySelector(`[data-pr-ta="${CSS.escape(k)}"]`);
+      const res = await fetch(`${API}?action=prompts_save`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ store, key: k, value: ta ? ta.value : '' }),
+      });
+      const data = await res.json();
+      if (data.ok) { await loadPromptsStudio(); setStatus('pr-status', `Saved "${k}".`, 'ok'); }
+      else setStatus('pr-status', data.error || 'Save failed.', 'err');
+      return;
+    }
+    const resetBtn = e.target.closest('[data-pr-reset]');
+    if (resetBtn) {
+      const k = resetBtn.dataset.prReset;
+      const store = resetBtn.dataset.prStore;
+      const res = await fetch(`${API}?action=prompts_reset`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'key', store, key: k }),
+      });
+      const data = await res.json();
+      if (data.ok) { await loadPromptsStudio(); setStatus('pr-status', `Reset "${k}" to default.`, 'ok'); }
+      else setStatus('pr-status', data.error || 'Reset failed.', 'err');
+    }
+  });
+
+  $('pr-save-cat-btn').addEventListener('click', async () => {
+    const updates = [];
+    $('pr-list').querySelectorAll('[data-pr-ta]').forEach((ta) => {
+      updates.push({ store: ta.dataset.prStore, key: ta.dataset.prTa, value: ta.value });
+    });
+    if (!updates.length) return;
+    const res = await fetch(`${API}?action=prompts_save`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ updates }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadPromptsStudio(); setStatus('pr-status', `Saved ${data.saved} prompt(s).`, 'ok'); }
+    else setStatus('pr-status', data.error || 'Save failed.', 'err');
+  });
+
+  $('pr-reset-cat-btn').addEventListener('click', async () => {
+    if (!confirm('Reset all prompts in this category to defaults?')) return;
+    const res = await fetch(`${API}?action=prompts_reset`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'category', category: state.activePromptCat }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadPromptsStudio(); setStatus('pr-status', 'Category reset to defaults.', 'ok'); }
+  });
+
+  $('pr-reset-all-btn').addEventListener('click', async () => {
+    if (!confirm('Reset EVERY prompt across all categories (including Fertility & Skooma) to defaults?')) return;
+    const res = await fetch(`${API}?action=prompts_reset`, {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'all' }),
+    });
+    const data = await res.json();
+    if (data.ok) { await loadPromptsStudio(); setStatus('pr-status', 'All prompts reset to defaults.', 'ok'); }
+  });
+
+  $('pr-import-file').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const res = await fetch(`${API}?action=import_customizations`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(parsed),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        await loadPromptsStudio();
+        const imp = data.imported || {};
+        setStatus('pr-status', `Imported preset: ${imp.prompts || 0} prompts, ${imp.fertility || 0} fertility, ${imp.skooma || 0} skooma, ${imp.styles || 0} styles.`, 'ok');
+      } else {
+        setStatus('pr-status', data.error || 'Import failed.', 'err');
+      }
+    } catch (err) {
+      setStatus('pr-status', 'Could not parse preset JSON: ' + (err.message || err), 'err');
     }
   });
 

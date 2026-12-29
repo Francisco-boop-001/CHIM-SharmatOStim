@@ -20,6 +20,7 @@ use Chim\Managers\PluginManager\Api\PluginContext;
 use SharmatOStim\ArousalTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
+use SharmatOStim\PromptRegistry;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
@@ -51,6 +52,7 @@ final class SharmatAction implements ActionProvider
         private readonly bool $isInternalOnly = false,
         private readonly ?ArousalTracker $arousalTracker = null,
         private readonly ?WorkerLedger $workerLedger = null,
+        private readonly ?PromptRegistry $prompts = null,
     ) {
     }
 
@@ -127,7 +129,10 @@ final class SharmatAction implements ActionProvider
                 return null;
             }
             $warmth = max((int) ($vector['Affection'] ?? 0), (int) ($vector['Love'] ?? 0));
-            return ($warmth >= 65 || !empty($thresholds['open_mode'])) ? $this->descriptionText : null;
+            if ($warmth < 65 && empty($thresholds['open_mode'])) {
+                return null;
+            }
+            return $this->resolveDescription();
         }
         if ($this->wireName === 'QuitProstitution') {
             if ($profile === null || empty($profile['is_worker'])) {
@@ -135,7 +140,7 @@ final class SharmatAction implements ActionProvider
             }
             $love = (int) ($vector['Love'] ?? 0);
             $aff = (int) ($vector['Affection'] ?? 0);
-            return ($love >= 80 && $aff >= 75) ? $this->descriptionText : null;
+            return ($love >= 80 && $aff >= 75) ? $this->resolveDescription() : null;
         }
 
         $arousal = 0;
@@ -181,7 +186,18 @@ final class SharmatAction implements ActionProvider
             $workerUnpaidBlock,
         );
 
-        return $allowed ? $this->descriptionText : null;
+        return $allowed ? $this->resolveDescription() : null;
+    }
+
+    private function resolveDescription(): string
+    {
+        if ($this->prompts !== null) {
+            $custom = trim($this->prompts->get($this->pluginContext, 'action_desc_' . $this->wireName));
+            if ($custom !== '') {
+                return $custom;
+            }
+        }
+        return $this->descriptionText;
     }
 
     public function declaration(): ActionContract

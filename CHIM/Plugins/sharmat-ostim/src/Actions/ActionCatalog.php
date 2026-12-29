@@ -12,6 +12,7 @@ use Chim\Managers\PluginManager\Api\PluginContext;
 use SharmatOStim\ArousalTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
+use SharmatOStim\PromptRegistry;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
@@ -59,6 +60,7 @@ final class ActionCatalog
         ?SkoomaTracker $skoomaTracker = null,
         ?ArousalTracker $arousalTracker = null,
         ?WorkerLedger $workerLedger = null,
+        ?PromptRegistry $prompts = null,
     ): array {
         $optTarget = ActionArgument::string('target', false, 'Name of the partner to interact with (defaults to the player).');
         $reqTarget = ActionArgument::string('target', true, 'Name of the first partner (or player).');
@@ -80,6 +82,7 @@ final class ActionCatalog
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -89,6 +92,7 @@ final class ActionCatalog
                 [$reqTarget, $reqSecondTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -98,6 +102,7 @@ final class ActionCatalog
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -107,6 +112,7 @@ final class ActionCatalog
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -116,6 +122,7 @@ final class ActionCatalog
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -125,6 +132,7 @@ final class ActionCatalog
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -134,6 +142,7 @@ final class ActionCatalog
                 [$optTarget, $optSceneTag],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: true,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -143,6 +152,7 @@ final class ActionCatalog
                 [$optTarget],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -152,6 +162,7 @@ final class ActionCatalog
                 [$optTarget],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -161,6 +172,7 @@ final class ActionCatalog
                 [$optTarget],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -170,6 +182,7 @@ final class ActionCatalog
                 [],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -179,6 +192,7 @@ final class ActionCatalog
                 [],
                 isGameBacked: true, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -188,6 +202,7 @@ final class ActionCatalog
                 [$optAct, $optSceneTag],
                 isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker, isDirectionAction: true,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -197,6 +212,7 @@ final class ActionCatalog
                 [$reqPace],
                 isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker, isDirectionAction: true,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -206,6 +222,7 @@ final class ActionCatalog
                 [],
                 isGameBacked: true, inSceneOnly: true, outOfSceneOnly: false, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -215,7 +232,7 @@ final class ActionCatalog
                 [$optReason],
                 isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
-                arousalTracker: $arousalTracker, workerLedger: $workerLedger,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -225,7 +242,7 @@ final class ActionCatalog
                 [],
                 isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
-                arousalTracker: $arousalTracker, workerLedger: $workerLedger,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
@@ -235,7 +252,7 @@ final class ActionCatalog
                 [],
                 isGameBacked: false, inSceneOnly: false, outOfSceneOnly: true, supportsConfirmation: false,
                 profileStore: $profileStore, intimacyMemory: $intimacyMemory, skoomaTracker: $skoomaTracker,
-                arousalTracker: $arousalTracker, workerLedger: $workerLedger,
+                arousalTracker: $arousalTracker, workerLedger: $workerLedger, prompts: $prompts,
             ),
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,

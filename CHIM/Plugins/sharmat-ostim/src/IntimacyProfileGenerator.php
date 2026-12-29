@@ -25,6 +25,7 @@ final class IntimacyProfileGenerator
     private Closure $chatFn;
 
     private SpeakStyleStore $styleStore;
+    private PromptRegistry $prompts;
 
     /**
      * @param (callable(PluginContext, list<array{role: string, content: string}>, array<string, mixed>): string)|(callable(PluginContext, list<array{role: string, content: string}>): string)|null $chatFn Optional test double.
@@ -33,8 +34,10 @@ final class IntimacyProfileGenerator
         private readonly IntimacyProfileStore $store,
         ?callable $chatFn = null,
         ?SpeakStyleStore $styleStore = null,
+        ?PromptRegistry $prompts = null,
     ) {
         $this->styleStore = $styleStore ?? new SpeakStyleStore();
+        $this->prompts = $prompts ?? new PromptRegistry();
         if ($chatFn !== null) {
             $closure = Closure::fromCallable($chatFn);
             $this->chatFn = static function (PluginContext $ctx, array $messages, array $options = []) use ($closure): string {
@@ -111,7 +114,7 @@ final class IntimacyProfileGenerator
 
         $tagBanks = $this->store->getTagBanks($context);
         $styles = $this->styleStore->all($context);
-        $messages = self::buildPromptMessages($npc, $factions, $tagBanks, $styles);
+        $messages = $this->buildPromptMessages($context, $npc, $factions, $tagBanks, $styles);
 
         try {
             $rawReply = ($this->chatFn)($context, $messages, [
@@ -154,7 +157,16 @@ final class IntimacyProfileGenerator
      * @param array<string, array<string, mixed>> $styles
      * @return list<array{role: string, content: string}>
      */
-    private static function buildPromptMessages(array $npc, array $factions, array $tagBanks, array $styles = []): array
+    /**
+     * Public helper so unit tests can inspect the rendered generator system prompt.
+     *
+     * @param array<string, mixed> $npc
+     * @param list<string> $factions
+     * @param array{normal: list<string>, secret: list<string>} $tagBanks
+     * @param array<string, array<string, mixed>> $styles
+     * @return list<array{role: string, content: string}>
+     */
+    public function buildPromptMessages(PluginContext $context, array $npc, array $factions, array $tagBanks, array $styles = []): array
     {
         $styleLines = [];
         foreach ($styles as $id => $s) {
@@ -163,42 +175,14 @@ final class IntimacyProfileGenerator
         }
         $styleListText = $styleLines !== [] ? implode("\n", $styleLines) : '  * passionate | tender | teasing | bratty | dominant | submissive | shy | rough | stoic | playful | poetic | clinical | aggressor | desperate | primal | worshipful | filthy | slutty | intimate | reluctant';
 
-        $system = <<<TXT
-You are a character designer for an adult Skyrim roleplay simulation.
-Given an NPC's canon/bio details, produce a psychologically believable, distinct intimacy profile as ONE JSON object with NO markdown and NO extra commentary.
-
-Allowed speak_style IDs (pick the sharpest, most distinct match for this character):
-{$styleListText}
-
-Other allowed enums:
-- profanity_level: clean | mild | moderate | explicit
-- orientation: straight | gay | bisexual | pansexual | asexual
-- relationship_pref: monogamous | open | polyamorous | casual | devoted
-- spousal_status: single | married | betrothed | widowed | complicated
-- privacy_preference: private_only | discreet | unbothered | exhibitionist
-
-Required JSON keys:
-{
-  "speak_style": "...",
-  "speak_style_notes": "1 short sentence on vocal cadence/tone during intimacy",
-  "climax_style": "1 short vivid sentence describing this NPC's unmistakable signature climax cry/reaction",
-  "profanity_level": "...",
-  "orientation": "...",
-  "relationship_pref": "...",
-  "spousal_status": "...",
-  "privacy_preference": "...",
-  "afterglow_style": "1 short sentence on how they behave right after intimacy ends",
-  "sex_prompt": "2-3 crisp, grounded sentences describing their distinct personality, tempo, emotional style, and boundaries during intimate scenes",
-  "normal_kinks": ["2 to 4 lowercase preferences fitting their personality"],
-  "normal_kinks_threshold": 35,
-  "secret_kinks": ["1 to 3 deeper hidden desires they only share with high trust"],
-  "secret_kinks_threshold": 75,
-  "hard_limits": ["0 to 2 enforceable limits from: no_anal, no_oral, no_threesome, no_rough, no_public, no_degradation"],
-  "is_bold": false
-}
-
-Ground every detail in the character's personality, background, occupation, and pride. Do NOT make every character identical, overly eager, or submissive.
-TXT;
+        $system = $this->prompts->render($context, 'profile_generator_system', [
+            'styles' => $styleListText,
+            'profanity_levels' => implode(' | ', IntimacyProfileStore::PROFANITY_LEVELS),
+            'orientations' => implode(' | ', IntimacyProfileStore::ORIENTATIONS),
+            'rel_prefs' => implode(' | ', IntimacyProfileStore::RELATIONSHIP_PREFS),
+            'spousal_statuses' => implode(' | ', IntimacyProfileStore::SPOUSAL_STATUSES),
+            'privacy_prefs' => implode(' | ', IntimacyProfileStore::PRIVACY_PREFS),
+        ]);
 
         $dossier = [
             'name' => (string) ($npc['name'] ?? ''),

@@ -6,7 +6,16 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v0.8.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.8.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.8.0/Chim4SharmatOStim-v0.8.0.zip). Static checks, Caprica bytecode verification, and **324 unit tests** pass; live Skyrim verification of `v0.8.0` is still ahead.
+**Release: [v0.9.0 — offline-tested](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v0.9.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v0.9.0/Chim4SharmatOStim-v0.9.0.zip). Static checks, Caprica bytecode verification, and **370 unit tests** pass; live Skyrim verification of `v0.9.0` is still ahead.
+
+## What is new in v0.9.0
+
+- **Complete Prompts & Tuning Studio (new 5th tab: `Prompts & Tuning`):**
+  - Centralizes **50+ previously hardcoded prompts**, turn instructions, profanity cues, privacy/nudity/worker lines, the **AI Profile Generator system prompt**, and **all 18 LLM action descriptions** into `PromptRegistry` (`globalStore()` overrides — empty or default text restores built-ins cleanly).
+  - Clean two-pane studio uniting **10 logical categories** (`In-Scene & Lifecycle`, `Arousal & Courtship`, `Privacy & Witnesses`, `Nudity Awareness`, `Paid Worker & Ledger`, `Climax, Barks & Urgent`, `Action Descriptions`, `AI Profile Generator`, `Fertility & Pregnancy`, and `Skooma & Substances`) plus a quick jump to **Speak Styles (20 × 4)**.
+  - Includes cross-category search, `Modified only` filter, clickable placeholder chips (inserts at cursor), live sample-value preview, per-card/category/all reset, and **Export / Import Preset JSON** bundles (covering prompts, Fertility, Skooma, match terms, speak styles, and tag banks).
+- **Bug fix:** Ensures `StartSex`…`StopScene` all receive `ArousalTracker` and `WorkerLedger` inside `ActionCatalog::all()` (in `v0.8.0` only the last 4 actions received those collaborators).
+- **No ESP or Papyrus changes from `v0.8.0`.**
 
 ## What is new in v0.8.0
 

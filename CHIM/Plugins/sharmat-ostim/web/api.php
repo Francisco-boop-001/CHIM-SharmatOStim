@@ -13,6 +13,7 @@ use SharmatOStim\FertilityTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileGenerator;
 use SharmatOStim\IntimacyProfileStore;
+use SharmatOStim\PromptRegistry;
 use SharmatOStim\SceneCatalog;
 use SharmatOStim\SceneImportParser;
 use SharmatOStim\SkoomaPromptStore;
@@ -27,7 +28,8 @@ $lineageReader = new FertilityLineageReader();
 $profileStore = new IntimacyProfileStore();
 $intimacyMemory = new IntimacyMemory();
 $styleStore = new SpeakStyleStore();
-$profileGenerator = new IntimacyProfileGenerator($profileStore, null, $styleStore);
+$promptRegistry = new PromptRegistry();
+$profileGenerator = new IntimacyProfileGenerator($profileStore, null, $styleStore, $promptRegistry);
 $skoomaTracker = new SkoomaTracker();
 $skoomaPrompts = new SkoomaPromptStore();
 $arousalTracker = new ArousalTracker();
@@ -172,6 +174,74 @@ try {
 
     if ($action === 'speak_styles_list' && $method === 'GET') {
         $sendJson(200, ['ok' => true, 'styles' => array_values($styleStore->all($context))]);
+        return;
+    }
+
+    if ($action === 'prompts_catalog' && $method === 'GET') {
+        $buildCatalog = static function () use ($context, $promptRegistry, $fertilityPrompts, $skoomaPrompts): array {
+            $categories = PromptRegistry::categories();
+            $categories[] = ['id' => 'fertility', 'label' => 'Fertility & Pregnancy', 'description' => 'Pregnancy trimesters, postpartum recovery, cycle phases, events, and family lineage prompts.'];
+            $categories[] = ['id' => 'skooma', 'label' => 'Skooma & Substances', 'description' => 'Stage 1/2/3 highs, Sleeping Tree Sap haze, addiction bargains, and player-high awareness.'];
+
+            $items = $promptRegistry->listForUi($context);
+
+            $fertAll = $fertilityPrompts->getAll($context);
+            $fertDef = FertilityPromptStore::defaults();
+            foreach ($fertDef as $k => $def) {
+                $val = (string) ($fertAll[$k] ?? $def);
+                $items[] = [
+                    'key' => $k,
+                    'store' => 'fertility',
+                    'category' => 'fertility',
+                    'label' => ucwords(str_replace('_', ' ', $k)),
+                    'description' => 'Fertility Mode template (saved in FertilityPromptStore).',
+                    'placeholders' => ['npc', 'player', 'father', 'mother', 'progress', 'recovery_day', 'cause', 'health'],
+                    'value' => $val,
+                    'default' => $def,
+                    'customized' => trim($val) !== trim($def),
+                ];
+            }
+
+            $skAll = $skoomaPrompts->getAll($context);
+            $skDef = SkoomaPromptStore::defaults();
+            foreach ($skDef as $k => $def) {
+                $val = (string) ($skAll[$k] ?? $def);
+                $items[] = [
+                    'key' => $k,
+                    'store' => 'skooma',
+                    'category' => 'skooma',
+                    'label' => ucwords(str_replace('_', ' ', $k)),
+                    'description' => 'Skooma & substances template (saved in SkoomaPromptStore).',
+                    'placeholders' => ['substance', 'hours_left', 'item'],
+                    'value' => $val,
+                    'default' => $def,
+                    'customized' => trim($val) !== trim($def),
+                ];
+            }
+
+            return ['categories' => $categories, 'items' => $items];
+        };
+        $sendJson(200, ['ok' => true] + $buildCatalog());
+        return;
+    }
+
+    if ($action === 'export_customizations' && $method === 'GET') {
+        $bundle = [
+            'format' => 'sharmat-ostim-customizations',
+            'version' => '0.9.0',
+            'exported_at' => gmdate('c'),
+            'prompt_overrides' => $promptRegistry->getOverrides($context),
+            'fertility_prompts' => $fertilityPrompts->getAll($context),
+            'skooma_prompts' => $skoomaPrompts->getAll($context),
+            'skooma_match_terms' => $skoomaPrompts->getMatchTerms($context),
+            'speak_styles' => array_values($styleStore->all($context)),
+            'tag_banks' => $profileStore->getTagBanks($context),
+        ];
+        http_response_code(200);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="sharmat-ostim-customizations.json"');
+        header('Cache-Control: no-store');
+        echo json_encode($bundle, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         return;
     }
 
@@ -639,6 +709,127 @@ try {
             $workerLedger->resetActor($context, $cid, $name);
         }
         $sendJson(200, ['ok' => true, 'worker_ledger' => $workerLedger->getState($context, $cid, $name, $profile, null, false, $window)]);
+        return;
+    }
+
+    if ($action === 'prompts_save') {
+        $body = json_decode($web->body(), true) ?: [];
+        $regUpdates = [];
+        $fertUpdates = [];
+        $skUpdates = [];
+        if (isset($body['key']) && is_string($body['key'])) {
+            $store = (string) ($body['store'] ?? 'registry');
+            $val = (string) ($body['value'] ?? '');
+            if ($store === 'fertility') {
+                $fertUpdates[$body['key']] = $val;
+            } elseif ($store === 'skooma') {
+                $skUpdates[$body['key']] = $val;
+            } else {
+                $regUpdates[$body['key']] = $val;
+            }
+        }
+        if (is_array($body['updates'] ?? null)) {
+            foreach ($body['updates'] as $entry) {
+                if (!is_array($entry) || !is_string($entry['key'] ?? null)) {
+                    continue;
+                }
+                $store = (string) ($entry['store'] ?? 'registry');
+                $val = (string) ($entry['value'] ?? '');
+                if ($store === 'fertility') {
+                    $fertUpdates[$entry['key']] = $val;
+                } elseif ($store === 'skooma') {
+                    $skUpdates[$entry['key']] = $val;
+                } else {
+                    $regUpdates[$entry['key']] = $val;
+                }
+            }
+        }
+        if ($regUpdates !== []) {
+            $promptRegistry->saveOverrides($context, $regUpdates);
+        }
+        if ($fertUpdates !== []) {
+            $merged = array_merge($fertilityPrompts->getAll($context), $fertUpdates);
+            $fertilityPrompts->save($context, $merged);
+        }
+        if ($skUpdates !== []) {
+            $merged = array_merge($skoomaPrompts->getAll($context), $skUpdates);
+            $skoomaPrompts->save($context, $merged);
+        }
+        $sendJson(200, ['ok' => true, 'saved' => count($regUpdates) + count($fertUpdates) + count($skUpdates)]);
+        return;
+    }
+
+    if ($action === 'prompts_reset') {
+        $body = json_decode($web->body(), true) ?: [];
+        $scope = strtolower(trim((string) ($body['scope'] ?? 'key')));
+        $store = (string) ($body['store'] ?? 'registry');
+        $key = (string) ($body['key'] ?? '');
+        $category = (string) ($body['category'] ?? '');
+        if ($scope === 'all') {
+            $promptRegistry->resetAll($context);
+            $fertilityPrompts->save($context, FertilityPromptStore::defaults());
+            $skoomaPrompts->save($context, SkoomaPromptStore::defaults());
+        } elseif ($scope === 'category') {
+            if ($category === 'fertility') {
+                $fertilityPrompts->save($context, FertilityPromptStore::defaults());
+            } elseif ($category === 'skooma') {
+                $skoomaPrompts->save($context, SkoomaPromptStore::defaults());
+            } else {
+                $promptRegistry->resetCategory($context, $category);
+            }
+        } elseif ($key !== '') {
+            if ($store === 'fertility') {
+                $defs = FertilityPromptStore::defaults();
+                if (isset($defs[$key])) {
+                    $fertilityPrompts->save($context, array_merge($fertilityPrompts->getAll($context), [$key => $defs[$key]]));
+                }
+            } elseif ($store === 'skooma') {
+                $defs = SkoomaPromptStore::defaults();
+                if (isset($defs[$key])) {
+                    $skoomaPrompts->save($context, array_merge($skoomaPrompts->getAll($context), [$key => $defs[$key]]));
+                }
+            } else {
+                $promptRegistry->resetKey($context, $key);
+            }
+        }
+        $sendJson(200, ['ok' => true]);
+        return;
+    }
+
+    if ($action === 'import_customizations') {
+        $body = json_decode($web->body(), true);
+        if (!is_array($body)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Invalid JSON preset file.']);
+            return;
+        }
+        $counts = ['prompts' => 0, 'fertility' => 0, 'skooma' => 0, 'styles' => 0, 'tag_banks' => 0];
+        if (is_array($body['prompt_overrides'] ?? null)) {
+            $counts['prompts'] = count($promptRegistry->saveOverrides($context, $body['prompt_overrides']));
+        }
+        if (is_array($body['fertility_prompts'] ?? null)) {
+            $fertilityPrompts->save($context, $body['fertility_prompts']);
+            $counts['fertility'] = count($body['fertility_prompts']);
+        }
+        if (is_array($body['skooma_prompts'] ?? null)) {
+            $skoomaPrompts->save($context, $body['skooma_prompts']);
+            $counts['skooma'] = count($body['skooma_prompts']);
+        }
+        if (is_array($body['skooma_match_terms'] ?? null)) {
+            $skoomaPrompts->saveMatchTerms($context, $body['skooma_match_terms']);
+        }
+        if (is_array($body['speak_styles'] ?? null)) {
+            foreach ($body['speak_styles'] as $style) {
+                if (is_array($style) && !empty($style['id'])) {
+                    $styleStore->saveStyle($context, $style);
+                    $counts['styles']++;
+                }
+            }
+        }
+        if (is_array($body['tag_banks'] ?? null)) {
+            $profileStore->saveTagBanks($context, $body['tag_banks']);
+            $counts['tag_banks'] = 1;
+        }
+        $sendJson(200, ['ok' => true, 'imported' => $counts]);
         return;
     }
 
