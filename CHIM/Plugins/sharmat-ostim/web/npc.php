@@ -12,60 +12,174 @@ $settingsApiRaw = preg_replace('#/plugin/[^/]+/?$#', '/plugins/' . rawurlencode(
 $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw : '', ENT_QUOTES, 'UTF-8');
 $charId = max(0, (int) ($_GET['character_id'] ?? 0));
 ?>
-<div id="so-npc-tab" class="plugin-web-page so-npc-wrap" data-api="<?= $apiUrl ?>" data-settings-api="<?= $settingsApiUrl ?>" data-cid="<?= $charId ?>">
+<div id="so-npc-tab" class="plugin-web-page so-npc-wrap" data-scale="prisma" data-api="<?= $apiUrl ?>" data-settings-api="<?= $settingsApiUrl ?>" data-cid="<?= $charId ?>">
   <style>
-    .so-npc-wrap {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: #e6e8f0;
-      padding: 14px 16px 24px;
+    #so-npc-tab {
+      --so-bg: var(--chim-bg, #171717);
+      --so-s1: var(--chim-surface-1, #232323);
+      --so-s2: var(--chim-surface-2, #2b2b2b);
+      --so-s3: var(--chim-surface-3, #1d1d1d);
+      --so-border: var(--chim-border, #404040);
+      --so-border-soft: var(--chim-border-soft, #343434);
+      --so-line-strong: var(--chim-line-strong, #4a4a4a);
+      --so-text: var(--chim-text, #f5f1e8);
+      --so-muted: var(--chim-text-muted, #aaa69e);
+      --so-gold: var(--chim-gold, #ddb574);
+      --so-accent: var(--chim-accent, #f27c11);
+      --so-accent-bright: var(--chim-accent-bright, #ff9738);
+      --so-sel-bg: var(--chim-btn-selected-bg, #3a2d23);
+      --so-sel-text: var(--chim-btn-selected-text, #ffb067);
+      --so-pri-bg: var(--chim-btn-primary-bg, #2f714b);
+      --so-pri-hover: var(--chim-btn-primary-bg-hover, #37825a);
+      --so-pri-border: var(--chim-btn-primary-border, #4c996b);
+      --so-sec-bg: var(--chim-btn-bg, #3b3b3b);
+      --so-sec-hover: var(--chim-btn-bg-hover, #464646);
+      --so-sec-border: var(--chim-btn-border, #565656);
+      --so-dng-bg: var(--chim-btn-danger-bg, #8f3939);
+      --so-dng-hover: var(--chim-btn-danger-bg-hover, #a04242);
+      --so-dng-border: var(--chim-btn-danger-border, #bd5858);
+      --so-font-title: var(--chim-font-title, 'MagicCards', Georgia, serif);
+      --so-font-body: var(--chim-font-body, 'Segoe UI', system-ui, -apple-system, sans-serif);
+
+      /* Default PrismaUI scale for Skyrim overlay readability */
+      --son-fs-body: 1rem;
+      --son-fs-label: 0.9rem;
+      --son-fs-title: 1.4rem;
+      --son-fs-head: 1.15rem;
+      --son-ctrl-h: 44px;
+      --son-ctrl-sm-h: 38px;
+      --son-pad-card: 18px 20px;
+      --son-check-sz: 22px;
+
+      font-family: var(--so-font-body);
+      font-size: var(--son-fs-body);
+      line-height: 1.45;
+      color: var(--so-text);
+      padding: 16px 18px 28px;
+      background: var(--so-bg);
       box-sizing: border-box;
     }
-    .so-npc-wrap * { box-sizing: border-box; }
-    .son-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-    .son-title { margin: 0; font-size: 1.15rem; font-weight: 650; color: #f4f6fc; }
-    .son-meta { font-size: 0.8rem; color: #9aa4be; margin-top: 2px; }
-    .son-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: #262e45; color: #c7d1ec; }
-    .son-badge.ai { background: #362d5d; color: #d8c7ff; }
-    .son-badge.user { background: #234936; color: #9cebb9; }
-    .son-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .son-card { background: #171b27; border: 1px solid #2b3248; border-radius: 9px; padding: 12px 14px; margin-bottom: 12px; }
-    .son-card h4 { margin: 0 0 8px; font-size: 0.84rem; color: #d6dcf0; text-transform: uppercase; letter-spacing: 0.04em; }
-    .son-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; }
-    .son-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
-    .son-field label { font-size: 0.77rem; color: #a5afc7; }
-    .son-input, .son-select, .son-textarea {
-      width: 100%; background: #10141f; border: 1px solid #303852; color: #edf0f7;
-      border-radius: 6px; padding: 6px 9px; font-size: 0.85rem; font-family: inherit;
+    #so-npc-tab[data-scale="standard"] {
+      --son-fs-body: 0.94rem;
+      --son-fs-label: 0.84rem;
+      --son-fs-title: 1.2rem;
+      --son-fs-head: 1.02rem;
+      --son-ctrl-h: 38px;
+      --son-ctrl-sm-h: 32px;
+      --son-pad-card: 14px 16px;
+      --son-check-sz: 18px;
     }
-    .son-textarea { min-height: 76px; resize: vertical; }
-    .son-textarea-sm { min-height: 52px; }
-    .son-btn {
-      padding: 6px 12px; border-radius: 6px; border: 1px solid #3b4668; background: #232a3e;
-      color: #eef1f8; font-size: 0.82rem; font-weight: 500; cursor: pointer;
+    #so-npc-tab * { box-sizing: border-box; }
+    .son-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+    .son-title {
+      margin: 0;
+      font-family: var(--so-font-title);
+      font-size: var(--son-fs-title);
+      font-weight: normal;
+      word-spacing: 0.14em;
+      color: var(--so-gold);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
     }
-    .son-btn:hover { background: #2d3650; }
-    .son-btn-primary { background: #4a63d8; border-color: #5b74e8; color: #fff; }
-    .son-btn-primary:hover { background: #5a73e6; }
-    .son-btn-ai { background: #6042a8; border-color: #7c5cd0; color: #fff; }
-    .son-btn-ai:hover { background: #6f50bc; }
-    .son-btn-danger { background: #4a2029; border-color: #7a2f3d; color: #ffd4dc; }
-    .son-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .son-meta { font-size: var(--son-fs-label); color: var(--so-muted); margin-top: 3px; }
+    .son-badge {
+      display: inline-block;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-family: var(--so-font-body);
+      font-size: var(--son-fs-label);
+      font-weight: 600;
+      background: var(--so-s2);
+      border: 1px solid var(--so-border);
+      color: var(--so-text);
+    }
+    .son-badge.ai { background: var(--so-sel-bg); border-color: #9e6b35; color: var(--so-sel-text); }
+    .son-badge.user { background: #1e3b2b; border-color: #4c996b; color: #9be8c1; }
+    .son-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .son-actionbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+      background: var(--so-s1); border: 1px solid var(--so-border); border-radius: 10px;
+      padding: 12px 14px; margin-bottom: 12px;
+    }
+    .son-scale-seg {
+      display: inline-flex; border: 1px solid var(--so-border); border-radius: 8px;
+      background: var(--so-s3); padding: 3px; gap: 3px;
+    }
+    #so-npc-tab .son-scale-btn {
+      min-height: calc(var(--son-ctrl-sm-h) - 2px); padding: 4px 12px; border: 1px solid transparent; border-radius: 6px;
+      background: transparent; color: var(--so-muted); font-family: var(--so-font-body); font-size: var(--son-fs-label); font-weight: 600; cursor: pointer;
+    }
+    #so-npc-tab .son-scale-btn.active { background: var(--so-sel-bg); border-color: var(--so-accent); color: var(--so-sel-text); }
+    .son-card { background: var(--so-s1); border: 1px solid var(--so-border); border-radius: 10px; padding: var(--son-pad-card); margin-bottom: 14px; }
+    .son-card h4 {
+      margin: 0 0 12px;
+      font-family: var(--so-font-title);
+      font-size: var(--son-fs-head);
+      font-weight: normal;
+      word-spacing: 0.14em;
+      color: var(--so-gold);
+    }
+    .son-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+    .son-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+    .son-field label { font-size: var(--son-fs-label); color: var(--so-muted); font-weight: 600; }
+    #so-npc-tab .son-input,
+    #so-npc-tab .son-select,
+    #so-npc-tab .son-textarea {
+      width: 100%; background: var(--so-bg); border: 1px solid var(--so-line-strong); color: var(--so-text);
+      border-radius: 7px; padding: 8px 12px; min-height: var(--son-ctrl-h); font-size: var(--son-fs-body); font-family: var(--so-font-body);
+    }
+    #so-npc-tab .son-input:focus-visible,
+    #so-npc-tab .son-select:focus-visible,
+    #so-npc-tab .son-textarea:focus-visible { outline: 2px solid var(--so-accent-bright); outline-offset: 1px; border-color: var(--so-accent); }
+    #so-npc-tab .son-textarea { min-height: 110px; resize: vertical; line-height: 1.45; }
+    #so-npc-tab .son-textarea-sm { min-height: 72px; }
+    #so-npc-tab .son-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: var(--son-ctrl-h); padding: 8px 16px; border-radius: 7px;
+      border: 1px solid var(--so-sec-border); background: var(--so-sec-bg); color: var(--so-text);
+      font-family: var(--so-font-body); font-size: var(--son-fs-body); font-weight: 600; cursor: pointer;
+      transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #so-npc-tab .son-btn:hover { background: var(--so-sec-hover); border-color: var(--so-gold); color: #fff; }
+    #so-npc-tab .son-btn-sm { min-height: var(--son-ctrl-sm-h); padding: 6px 12px; font-size: var(--son-fs-label); }
+    #so-npc-tab .son-btn-primary { background: var(--so-pri-bg); border-color: var(--so-pri-border); color: #fff; }
+    #so-npc-tab .son-btn-primary:hover { background: var(--so-pri-hover); }
+    #so-npc-tab .son-btn-ai { background: var(--so-sel-bg); border-color: var(--so-accent); color: var(--so-sel-text); }
+    #so-npc-tab .son-btn-ai:hover { background: #4a3728; border-color: var(--so-accent-bright); color: #ffd1a3; }
+    #so-npc-tab .son-btn-danger { background: var(--so-dng-bg); border-color: var(--so-dng-border); color: #fff; }
+    #so-npc-tab .son-btn-danger:hover { background: var(--so-dng-hover); }
+    .son-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
     .son-chip {
-      padding: 3px 9px; border-radius: 999px; font-size: 0.75rem; border: 1px solid #343f5e;
-      background: #121725; color: #b5bfd8; cursor: pointer; user-select: none;
+      display: inline-flex; align-items: center; min-height: var(--son-ctrl-sm-h);
+      padding: 6px 14px; border-radius: 999px; font-size: var(--son-fs-label); font-weight: 600;
+      border: 1px solid var(--so-line-strong); background: var(--so-bg); color: var(--so-text);
+      cursor: pointer; user-select: none;
+      transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
     }
-    .son-chip.active { background: #4a63d8; border-color: #6b84f0; color: #fff; }
-    .son-chip.secret.active { background: #7b3b70; border-color: #b45ba4; color: #fff; }
-    .son-chip.limit.active { background: #7d2c36; border-color: #c24b5a; color: #ffe4e8; }
-    .son-mem { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.8rem; color: #b5bfd8; }
-    .son-mem strong { color: #eef2fc; }
-    .son-toggle { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; color: #e2e7f5; cursor: pointer; font-weight: 500; }
-    .son-subpanel { margin-top: 10px; padding-top: 10px; border-top: 1px solid #262e45; display: none; }
+    .son-chip:hover { border-color: var(--so-gold); background: var(--so-s2); }
+    .son-chip.active { background: var(--so-sel-bg); border-color: var(--so-accent); color: var(--so-sel-text); }
+    .son-chip.secret.active { background: #462637; border-color: #b5658e; color: #ffd6ec; }
+    .son-chip.limit.active { background: #4a2020; border-color: #bd5858; color: #ffd4d4; }
+    .son-mem { display: flex; flex-wrap: wrap; gap: 16px; font-size: var(--son-fs-label); color: var(--so-muted); font-variant-numeric: tabular-nums; }
+    .son-mem strong { color: var(--so-text); }
+    .son-toggle {
+      display: flex; align-items: center; gap: 12px; min-height: var(--son-ctrl-h);
+      font-size: var(--son-fs-body); color: var(--so-text); cursor: pointer; font-weight: 600;
+    }
+    .son-toggle input[type="checkbox"] { width: var(--son-check-sz); height: var(--son-check-sz); accent-color: var(--so-accent); cursor: pointer; flex-shrink: 0; }
+    .son-subpanel { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--so-border-soft); display: none; }
     .son-subpanel.open { display: block; }
-    .son-status { font-size: 0.82rem; color: #a7b1ca; min-height: 1.1em; }
-    .son-status.ok { color: #7ce3a2; }
-    .son-status.err { color: #ff9ba9; }
-    .son-range { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; color: #b2bcd6; }
+    .son-status { font-size: var(--son-fs-label); color: var(--so-gold); min-height: 1.2em; margin-bottom: 10px; }
+    .son-status.ok { color: #8fe3b4; }
+    .son-status.err { color: #ffb3b3; }
+    .son-range { display: flex; align-items: center; gap: 10px; font-size: var(--son-fs-label); color: var(--so-muted); font-variant-numeric: tabular-nums; }
+    .son-range input[type="range"] { width: 150px; height: 24px; accent-color: var(--so-accent); cursor: pointer; }
+    .son-range strong { color: var(--so-gold); min-width: 28px; text-align: right; }
+    @media (prefers-reduced-motion: reduce) {
+      #so-npc-tab .son-btn, .son-chip { transition: none; }
+    }
   </style>
 
   <div class="son-head">
@@ -73,27 +187,31 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
       <h3 class="son-title"><span id="son-name">Loading NPC...</span> <span id="son-source-badge" class="son-badge">Not Configured</span></h3>
       <div class="son-meta" id="son-meta"></div>
     </div>
-    <div class="son-row">
-      <select id="son-gen-model" class="son-select" style="width:auto; max-width:240px;" title="Profile Generator Model">
-        <option value="0">Global Default</option>
-      </select>
-      <select id="son-gen-intensity" class="son-select" style="width:auto; max-width:210px;" title="AI Personality Prompt Intensity (Levels 1–4)">
-        <option value="tame">1 — Tame / Romantic</option>
-        <option value="sensual" selected>2 — Sensual / Natural</option>
-        <option value="explicit">3 — Bold / Explicit</option>
-        <option value="vulgar">4 — Deeply Vulgar / Raw</option>
-      </select>
-      <button type="button" class="son-btn son-btn-ai" id="son-gen-btn">Generate with AI</button>
-      <button type="button" class="son-btn son-btn-primary" id="son-save-btn">Save Profile</button>
-      <button type="button" class="son-btn son-btn-danger" id="son-del-btn">Clear</button>
+    <div class="son-scale-seg" role="group" aria-label="UI display size">
+      <button type="button" class="son-scale-btn chim-btn" data-scale-pick="standard">Standard</button>
+      <button type="button" class="son-scale-btn active chim-btn" data-scale-pick="prisma">PrismaUI</button>
     </div>
   </div>
-  <div class="son-status" id="son-status" style="margin-bottom:8px;"></div>
+  <div class="son-actionbar">
+    <select id="son-gen-model" class="son-select" style="flex:1 1 200px; max-width:280px;" title="Profile Generator Model">
+      <option value="0">Global Default</option>
+    </select>
+    <select id="son-gen-intensity" class="son-select" style="flex:1 1 210px; max-width:260px;" title="AI Personality Prompt Intensity (Levels 1–4)">
+      <option value="tame">1 — Tame / Romantic</option>
+      <option value="sensual" selected>2 — Sensual / Natural</option>
+      <option value="explicit">3 — Bold / Explicit</option>
+      <option value="vulgar">4 — Deeply Vulgar / Raw</option>
+    </select>
+    <button type="button" class="son-btn son-btn-ai chim-btn" id="son-gen-btn">Generate with AI</button>
+    <button type="button" class="son-btn son-btn-primary chim-btn" id="son-save-btn">Save Profile</button>
+    <button type="button" class="son-btn son-btn-danger chim-btn" id="son-del-btn">Clear</button>
+  </div>
+  <div class="son-status" id="son-status"></div>
 
-  <div class="son-card" id="son-skooma-card" style="display:none;border-color:#5a3b6e;background:#1d1629;">
+  <div class="son-card" id="son-skooma-card" style="display:none;border-color:#775599;background:#261e2e;">
     <div class="son-head" style="margin-bottom:0;">
       <div class="son-mem" id="son-skooma-strip"></div>
-      <button type="button" class="son-btn son-btn-sm" id="son-skooma-sober-btn">Sober Up</button>
+      <button type="button" class="son-btn son-btn-sm chim-btn" id="son-skooma-sober-btn">Sober Up</button>
     </div>
   </div>
 
@@ -101,18 +219,18 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
     <div class="son-head" style="margin-bottom:0;">
       <div class="son-mem" id="son-mem-strip"></div>
       <div class="son-row">
-        <button type="button" class="son-btn" id="son-arousal-reset-btn">Reset Arousal</button>
+        <button type="button" class="son-btn son-btn-sm chim-btn" id="son-arousal-reset-btn">Reset Arousal</button>
       </div>
     </div>
   </div>
 
-  <div class="son-card" id="son-worker-ledger-card" style="display:none;border-color:#5a4d2c;background:#1f1c14;">
+  <div class="son-card" id="son-worker-ledger-card" style="display:none;border-color:#9e6b35;background:#2b231b;">
     <div class="son-head" style="margin-bottom:0;">
       <div class="son-mem" id="son-worker-ledger-strip"></div>
       <div class="son-row">
-        <button type="button" class="son-btn" id="son-worker-pay-btn">Mark Paid</button>
-        <button type="button" class="son-btn" id="son-worker-waive-btn">Waive Fee</button>
-        <button type="button" class="son-btn" id="son-worker-reset-btn">Reset</button>
+        <button type="button" class="son-btn son-btn-sm chim-btn" id="son-worker-pay-btn">Mark Paid</button>
+        <button type="button" class="son-btn son-btn-sm chim-btn" id="son-worker-waive-btn">Waive Fee</button>
+        <button type="button" class="son-btn son-btn-sm chim-btn" id="son-worker-reset-btn">Reset</button>
       </div>
     </div>
   </div>
@@ -210,6 +328,30 @@ $charId = max(0, (int) ($_GET['character_id'] ?? 0));
   const SETTINGS_API = root.dataset.settingsApi || '';
   const CID = Number(root.dataset.cid || 0);
   const $ = (id) => document.getElementById(id);
+  const SCALE_KEY = 'sharmat_ostim_ui_scale';
+  function applyScale(scale) {
+    const s = scale === 'standard' ? 'standard' : 'prisma';
+    root.dataset.scale = s;
+    root.querySelectorAll('[data-scale-pick]').forEach((b) => b.classList.toggle('active', b.dataset.scalePick === s));
+    try { localStorage.setItem(SCALE_KEY, s); } catch (_) {}
+    if (window.parent && window.parent !== window) {
+      try { window.parent.postMessage({ type: 'sharmat-npc-resize' }, '*'); } catch (_) {}
+    }
+  }
+  root.querySelectorAll('[data-scale-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => applyScale(btn.dataset.scalePick));
+  });
+  let initScale = 'prisma';
+  try { const saved = localStorage.getItem(SCALE_KEY); if (saved === 'standard' || saved === 'prisma') initScale = saved; } catch (_) {}
+  applyScale(initScale);
+  window.addEventListener('storage', (e) => {
+    if (e.key === SCALE_KEY && (e.newValue === 'standard' || e.newValue === 'prisma')) applyScale(e.newValue);
+  });
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'sharmat-ui-scale' && (e.data.scale === 'standard' || e.data.scale === 'prisma')) {
+      applyScale(e.data.scale);
+    }
+  });
   let tagBanks = { normal: [], secret: [] };
   let hardLimitBank = [];
 

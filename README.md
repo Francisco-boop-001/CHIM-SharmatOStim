@@ -6,9 +6,19 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v1.0.2 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.2).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.2/Chim4SharmatOStim-v1.0.2.zip). Static checks, Caprica bytecode verification, and **531 unit tests** pass.
+**Release: [v1.0.3 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.3).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.3/Chim4SharmatOStim-v1.0.3.zip). Static checks, browser visual inspection, Caprica bytecode verification, and **545 unit tests** pass.
 
-*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.2` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.3` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+
+## What is new in v1.0.3
+
+- **PrismaUI-First CHIM 4 Native UI/UX Redesign (`web/index.php` & `web/npc.php`):**
+  - Switched both plugin pages to CHIM 4's exact native obsidian / warm-amber / antique-gold Palette A (`--chim-bg`, `--chim-surface-1..3`, `--chim-border`, `--chim-text`, `--chim-gold`, `--chim-accent`) and opted plugin buttons out of `buttons.css` `!important` overrides via `chim-btn`.
+  - Removed the redundant outer `max-width: 1240px` frame and duplicate header so CHIM 4's `page-shell.css` owns the layout cleanly across both desktop browsers and Skyrim's PrismaUI overlay.
+  - Added a persisted **`Standard | PrismaUI`** segmented scale toggle (`localStorage['sharmat_ostim_ui_scale']`, default `PrismaUI`: `16px` body, `44px` controls, `38px` row actions, `21–22px` checkboxes, `24px` range sliders) synced across `web/index.php` and the inline NPC editor iframe.
+  - Reordered tabs live-first (**`NPC Profiles`** default → **`Skooma & Substances`** → **`Fertility & Pregnancy`** → **`History`** → **`Prompts & Tuning`** → **`Gates & Rules`** → **`OStim Scenes`**, lazy-loaded).
+  - Replaced the fixed `780px` iframe with a `scrolling="no"` rAF-throttled `ResizeObserver` auto-sizer (eliminating double scrollbars and `ResizeObserver` loop warnings), widened search inputs, and prevented checkbox label wrapping at narrow widths.
+- **No ESP or Papyrus changes from `v1.0.2`.**
 
 ## What is new in v1.0.2
 
@@ -157,18 +167,18 @@ Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin 
 
 ## Install / upgrade
 
-1. Download **Chim4SharmatOStim-v0.7.0.zip** from the release above and install it as one mod in MO2 or Vortex (replacing `v0.6.x` / `v0.5.x` / `v0.4.x` / `v0.3.x` / `v0.2.x` / `v0.1.x`).
+1. Download **Chim4SharmatOStim-v1.0.3.zip** from the release above and install it as one mod in MO2 or Vortex (replacing earlier versions).
 2. Keep `CHIM_SharmatOStim.esp` enabled (unchanged, `Skyrim.esm` sole master).
-3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`0.7.0`). Your existing `7,217` OStim scenes, Fertility state, Intimacy Profiles, and Skooma state stay intact.
-4. Open **Server Plugins → ShARMAT OStim Bridge → Open** (**OStim, Profiles, Fertility & Skooma**) and check the new **Skooma & Substances** tab.
+3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`1.0.3`). Your existing OStim scenes, Fertility state, Intimacy Profiles, Skooma state, and customization presets stay intact.
+4. Open **Server Plugins → ShARMAT OStim Bridge → Open** to use the PrismaUI-first 7-tab interface (defaults to **NPC Profiles** and **`PrismaUI`** scale; toggle **`Standard`** anytime).
 
 Do **not** add `CHIM_API.pex` — CHIM 4 ships its own copy. No third-party scene prose or drug prompts are bundled.
 
 ## Verification status
 
-Offline checks passed: Caprica compile (`0` errors, `0` warnings, `423 ms`), `verify_pex_bytecode.py v0.7.0` PASSED (`0` `CAST <array> None`, `23/23` ModEvents, `10/10` context event types / `11` call sites, `0` `AIAgent` hits), `php -l` (`22/22` clean), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, 25 files), `288/288` PHP unit tests, unchanged `CHIM_SharmatOStim.esp`, and package hygiene/privacy audit.
+Offline checks passed for `v1.0.3`: `php -l` (`0` errors across `26` plugin files + test runner), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, `31` files, `1,104,797` bytes, `folder_hash` `98e1c3498ffd15accc83b9e56b2ccfa7e50896c09982fbdd4012cf9392c7c751`), **`545/545` PHP unit tests**, browser visual inspection (`1280×800` and `860×800`, zero console errors, no double scrollbar), unchanged `CHIM_SharmatOStim.esp` (`v0.1.0`) and `v1.0.2` Papyrus `.pex` scripts (Caprica `0` errors / `0` warnings, `verify_pex_bytecode.py v1.0.2` PASSED), and package hygiene/privacy audit (`SHA256SUMS.txt` `0` mismatches).
 
-Live Skyrim SE + CHIM 4 verification is still ahead.
+Live Skyrim SE + CHIM 4.0.3 / PrismaUI verification is still ahead.
 
 ## License
 

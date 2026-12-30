@@ -32,4 +32,4 @@ Install the MO2 ZIP and enable `CHIM_SharmatOStim.esp`; CHIM 4 syncs `CHIM/Plugi
 
 ## Status
 
-Offline-tested `v1.0.2` (CHIM 4.0.3 event schema/roles compatibility, `scene_ended` teardown hardening, and persisted lineage probe caching). No third-party scene prose or drug prompts are bundled. Live Skyrim SE + CHIM 4 playtesting and community feedback are welcome.
+Offline-tested `v1.0.3` (PrismaUI-first CHIM 4 native obsidian/amber/gold UI redesign with `PrismaUI` / `Standard` scale toggle, live-first tab order, and auto-sized inline NPC editor; plus `v1.0.2` CHIM 4.0.3 event schema/roles fixes and persisted lineage probe cache). No third-party scene prose or drug prompts are bundled. Live Skyrim SE + CHIM 4 playtesting and community feedback are welcome.

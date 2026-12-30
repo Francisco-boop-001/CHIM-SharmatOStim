@@ -10,170 +10,334 @@ $apiUrl = htmlspecialchars($web->baseUrl . 'api.php', ENT_QUOTES, 'UTF-8');
 $settingsApiRaw = preg_replace('#/plugin/[^/]+/?$#', '/plugins/' . rawurlencode($web->pluginId) . '/settings?for=web', rtrim($web->apiBase, '/'));
 $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw : '', ENT_QUOTES, 'UTF-8');
 ?>
-<div id="sharmat-scenes-app" class="so-app" data-api="<?= $apiUrl ?>" data-settings-api="<?= $settingsApiUrl ?>">
+<div id="sharmat-scenes-app" class="so-app" data-scale="prisma" data-api="<?= $apiUrl ?>" data-settings-api="<?= $settingsApiUrl ?>">
   <style>
-    .so-app {
-      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      color: #e6e8f0;
-      max-width: 1240px;
-      margin: 0 auto;
-      padding: 18px 20px 36px;
+    #sharmat-scenes-app {
+      --so-bg: var(--chim-bg, #171717);
+      --so-s1: var(--chim-surface-1, #232323);
+      --so-s2: var(--chim-surface-2, #2b2b2b);
+      --so-s3: var(--chim-surface-3, #1d1d1d);
+      --so-border: var(--chim-border, #404040);
+      --so-border-soft: var(--chim-border-soft, #343434);
+      --so-line-strong: var(--chim-line-strong, #4a4a4a);
+      --so-text: var(--chim-text, #f5f1e8);
+      --so-muted: var(--chim-text-muted, #aaa69e);
+      --so-gold: var(--chim-gold, #ddb574);
+      --so-accent: var(--chim-accent, #f27c11);
+      --so-accent-bright: var(--chim-accent-bright, #ff9738);
+      --so-sel-bg: var(--chim-btn-selected-bg, #3a2d23);
+      --so-sel-text: var(--chim-btn-selected-text, #ffb067);
+      --so-pri-bg: var(--chim-btn-primary-bg, #2f714b);
+      --so-pri-hover: var(--chim-btn-primary-bg-hover, #37825a);
+      --so-pri-border: var(--chim-btn-primary-border, #4c996b);
+      --so-sec-bg: var(--chim-btn-bg, #3b3b3b);
+      --so-sec-hover: var(--chim-btn-bg-hover, #464646);
+      --so-sec-border: var(--chim-btn-border, #565656);
+      --so-dng-bg: var(--chim-btn-danger-bg, #8f3939);
+      --so-dng-hover: var(--chim-btn-danger-bg-hover, #a04242);
+      --so-dng-border: var(--chim-btn-danger-border, #bd5858);
+      --so-ok: #8fe3b4;
+      --so-err: #ffb3b3;
+      --so-font-title: var(--chim-font-title, 'MagicCards', Georgia, serif);
+      --so-font-body: var(--chim-font-body, 'Segoe UI', system-ui, -apple-system, sans-serif);
+      --so-font-mono: var(--chim-font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+
+      /* Default PrismaUI scale for Skyrim overlay readability */
+      --so-fs-body: 1rem;
+      --so-fs-label: 0.9rem;
+      --so-fs-head: 1.28rem;
+      --so-fs-stat: 1.65rem;
+      --so-ctrl-h: 44px;
+      --so-ctrl-sm-h: 38px;
+      --so-pad-card: 18px 20px;
+      --so-gap: 12px;
+      --so-check-sz: 21px;
+
+      font-family: var(--so-font-body);
+      font-size: var(--so-fs-body);
+      line-height: 1.45;
+      color: var(--so-text);
+      width: 100%;
+      margin: 0;
+      padding: 4px 0 32px;
       box-sizing: border-box;
     }
-    .so-app * { box-sizing: border-box; }
-    .so-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 14px; }
-    .so-title { margin: 0; font-size: 1.45rem; font-weight: 650; color: #f4f5fa; }
-    .so-sub { margin: 4px 0 0; font-size: 0.9rem; color: #9ea6bd; }
-    .so-tabs { display: flex; gap: 8px; margin-bottom: 16px; border-bottom: 1px solid #2b3248; padding-bottom: 10px; }
-    .so-tab {
-      padding: 8px 16px;
-      border-radius: 7px;
-      border: 1px solid #2f3854;
-      background: #171b27;
-      color: #aab3cb;
-      font-size: 0.9rem;
-      font-weight: 600;
-      cursor: pointer;
+    #sharmat-scenes-app[data-scale="standard"] {
+      --so-fs-body: 0.94rem;
+      --so-fs-label: 0.84rem;
+      --so-fs-head: 1.12rem;
+      --so-fs-stat: 1.4rem;
+      --so-ctrl-h: 38px;
+      --so-ctrl-sm-h: 32px;
+      --so-pad-card: 14px 16px;
+      --so-gap: 10px;
+      --so-check-sz: 17px;
     }
-    .so-tab:hover { background: #22283a; color: #e8ecf6; }
-    .so-tab.active { background: #4a63d8; border-color: #5b74e8; color: #fff; }
-    .so-panel { display: none; }
-    .so-panel.active { display: block; }
-    .so-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 16px; }
-    .so-stat {
-      background: #1a1f2e;
-      border: 1px solid #2b3248;
-      border-radius: 8px;
-      padding: 10px 12px;
+    #sharmat-scenes-app * { box-sizing: border-box; }
+    #sharmat-scenes-app code {
+      font-family: var(--so-font-mono);
+      font-size: 0.88em;
+      color: var(--so-gold);
+      background: var(--so-bg);
+      padding: 1px 6px;
+      border-radius: 4px;
+      border: 1px solid var(--so-border-soft);
     }
-    .so-stat-val { font-size: 1.35rem; font-weight: 700; color: #f4f5fa; }
-    .so-stat-lbl { font-size: 0.78rem; color: #959eb8; margin-top: 2px; }
-    .so-card {
-      background: #171b27;
-      border: 1px solid #2b3248;
-      border-radius: 10px;
-      padding: 14px 16px;
+    .so-topbar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px 14px;
       margin-bottom: 16px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--so-border);
     }
-    .so-card h3 { margin: 0 0 10px; font-size: 1rem; color: #f0f2f8; }
-    .so-card h4 { margin: 14px 0 8px; font-size: 0.88rem; color: #c7d1ec; text-transform: uppercase; letter-spacing: 0.04em; }
-    .so-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-    .so-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-    .so-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
-    .so-field label { font-size: 0.8rem; color: #aab2c8; }
-    .so-input, .so-select, .so-textarea {
-      background: #10141f;
-      border: 1px solid #303852;
-      color: #edf0f7;
-      border-radius: 6px;
-      padding: 7px 10px;
-      font-size: 0.88rem;
-      font-family: inherit;
-      width: 100%;
-    }
-    .so-textarea { min-height: 70px; resize: vertical; }
-    .so-textarea-sm { min-height: 50px; }
-    .so-btn {
+    .so-tabs { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; }
+    #sharmat-scenes-app .so-tab {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 7px 13px;
+      min-height: var(--so-ctrl-h);
+      padding: 8px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--so-border);
+      background: var(--so-s1);
+      color: var(--so-text);
+      font-family: var(--so-font-body);
+      font-size: var(--so-fs-body);
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #sharmat-scenes-app .so-tab:hover { background: var(--so-s2); border-color: var(--so-line-strong); color: #fff; }
+    #sharmat-scenes-app .so-tab.active {
+      background: var(--so-sel-bg);
+      border-color: var(--so-accent);
+      color: var(--so-sel-text);
+    }
+    .so-scale-seg {
+      display: inline-flex;
+      border: 1px solid var(--so-border);
+      border-radius: 8px;
+      background: var(--so-bg);
+      padding: 3px;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    #sharmat-scenes-app .so-scale-btn {
+      min-height: calc(var(--so-ctrl-h) - 8px);
+      padding: 4px 12px;
+      border: 1px solid transparent;
       border-radius: 6px;
-      border: 1px solid #3b4668;
-      background: #232a3e;
-      color: #eef1f8;
-      font-size: 0.86rem;
-      font-weight: 500;
+      background: transparent;
+      color: var(--so-muted);
+      font-family: var(--so-font-body);
+      font-size: var(--so-fs-label);
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #sharmat-scenes-app .so-scale-btn:hover { color: var(--so-text); background: var(--so-s1); }
+    #sharmat-scenes-app .so-scale-btn.active {
+      background: var(--so-sel-bg);
+      border-color: var(--so-accent);
+      color: var(--so-sel-text);
+    }
+    .so-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .so-panel { display: none; }
+    .so-panel.active { display: block; }
+    .so-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--so-gap); margin-bottom: 16px; }
+    .so-stat {
+      background: var(--so-s1);
+      border: 1px solid var(--so-border);
+      border-radius: 10px;
+      padding: 12px 16px;
+    }
+    .so-stat-val { font-size: var(--so-fs-stat); font-weight: 700; color: var(--so-gold); font-variant-numeric: tabular-nums; line-height: 1.15; }
+    .so-stat-lbl { font-size: var(--so-fs-label); color: var(--so-muted); margin-top: 3px; }
+    .so-card {
+      background: var(--so-s1);
+      border: 1px solid var(--so-border);
+      border-radius: 10px;
+      padding: var(--so-pad-card);
+      margin-bottom: 16px;
+    }
+    .so-card h3 {
+      margin: 0 0 10px;
+      font-family: var(--so-font-title);
+      font-size: var(--so-fs-head);
+      font-weight: normal;
+      word-spacing: 0.14em;
+      color: var(--so-gold);
+    }
+    .so-card h4 { margin: 16px 0 8px; font-size: var(--so-fs-body); font-weight: 700; color: var(--so-gold); }
+    .so-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .so-grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+    .so-field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+    .so-field label { font-size: var(--so-fs-label); color: var(--so-muted); font-weight: 600; }
+    .so-inline-lbl { font-size: var(--so-fs-label); color: var(--so-muted); white-space: nowrap; font-weight: 600; }
+    #sharmat-scenes-app .so-input,
+    #sharmat-scenes-app .so-select,
+    #sharmat-scenes-app .so-textarea {
+      background: var(--so-bg);
+      border: 1px solid var(--so-line-strong);
+      color: var(--so-text);
+      border-radius: 7px;
+      padding: 8px 12px;
+      min-height: var(--so-ctrl-h);
+      font-size: var(--so-fs-body);
+      font-family: var(--so-font-body);
+      width: 100%;
+    }
+    #sharmat-scenes-app .so-input:focus-visible,
+    #sharmat-scenes-app .so-select:focus-visible,
+    #sharmat-scenes-app .so-textarea:focus-visible {
+      outline: 2px solid var(--so-accent-bright);
+      outline-offset: 1px;
+      border-color: var(--so-accent);
+    }
+    #sharmat-scenes-app .so-textarea { min-height: 92px; resize: vertical; line-height: 1.45; }
+    #sharmat-scenes-app .so-textarea-sm { min-height: 68px; }
+    #sharmat-scenes-app .so-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: var(--so-ctrl-h);
+      padding: 8px 16px;
+      border-radius: 7px;
+      border: 1px solid var(--so-sec-border);
+      background: var(--so-sec-bg);
+      color: var(--so-text);
+      font-family: var(--so-font-body);
+      font-size: var(--so-fs-body);
+      font-weight: 600;
+      line-height: 1.2;
       cursor: pointer;
       text-decoration: none;
+      white-space: nowrap;
+      transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
     }
-    .so-btn:hover { background: #2d3650; }
-    .so-btn-primary { background: #4a63d8; border-color: #5b74e8; color: #fff; }
-    .so-btn-primary:hover { background: #5a73e6; }
-    .so-btn-danger { background: #4a2029; border-color: #7a2f3d; color: #ffd4dc; }
-    .so-btn-danger:hover { background: #5e2733; }
-    .so-btn-sm { padding: 4px 8px; font-size: 0.78rem; }
+    #sharmat-scenes-app .so-btn:hover:not(:disabled) { background: var(--so-sec-hover); border-color: var(--so-gold); color: #fff; }
+    #sharmat-scenes-app .so-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    #sharmat-scenes-app .so-btn-primary { background: var(--so-pri-bg); border-color: var(--so-pri-border); color: #fff; }
+    #sharmat-scenes-app .so-btn-primary:hover:not(:disabled) { background: var(--so-pri-hover); border-color: #6ab989; }
+    #sharmat-scenes-app .so-btn-accent { background: var(--so-sel-bg); border-color: var(--so-accent); color: var(--so-sel-text); }
+    #sharmat-scenes-app .so-btn-accent:hover:not(:disabled) { background: #4a3728; border-color: var(--so-accent-bright); color: #ffd1a3; }
+    #sharmat-scenes-app .so-btn-danger { background: var(--so-dng-bg); border-color: var(--so-dng-border); color: #fff; }
+    #sharmat-scenes-app .so-btn-danger:hover:not(:disabled) { background: var(--so-dng-hover); }
+    #sharmat-scenes-app .so-btn-sm { min-height: var(--so-ctrl-sm-h); padding: 6px 12px; font-size: var(--so-fs-label); }
     .so-file-hidden { display: none; }
-    .so-note { font-size: 0.8rem; color: #959eb8; margin-top: 8px; line-height: 1.45; }
-    .so-check { display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; color: #c7cee0; }
+    .so-note { font-size: var(--so-fs-label); color: var(--so-muted); margin-top: 8px; line-height: 1.5; }
+    .so-check { display: inline-flex; align-items: center; gap: 9px; font-size: var(--so-fs-label); color: var(--so-text); cursor: pointer; min-height: var(--so-ctrl-sm-h); white-space: nowrap; }
+    .so-check input[type="checkbox"] { width: var(--so-check-sz); height: var(--so-check-sz); accent-color: var(--so-accent); cursor: pointer; flex-shrink: 0; }
     .so-progress-wrap {
-      margin-top: 10px;
-      background: #10141f;
-      border: 1px solid #2b3248;
-      border-radius: 6px;
-      height: 10px;
+      margin-top: 12px;
+      background: var(--so-bg);
+      border: 1px solid var(--so-border);
+      border-radius: 7px;
+      height: 12px;
       overflow: hidden;
       display: none;
     }
-    .so-progress-bar { height: 100%; width: 0%; background: #4a63d8; transition: width 0.15s ease; }
-    .so-status { margin-top: 8px; font-size: 0.84rem; color: #b9c2d8; min-height: 1.1em; }
-    .so-status.ok { color: #7ce3a2; }
-    .so-status.err { color: #ff9ba9; }
+    .so-progress-bar { height: 100%; width: 0%; background: var(--so-accent); transition: width 160ms ease-out; }
+    .so-status { margin-top: 8px; font-size: var(--so-fs-label); color: var(--so-gold); min-height: 1.2em; }
+    .so-status.ok { color: var(--so-ok); }
+    .so-status.err { color: var(--so-err); }
     .so-preview {
-      background: #10141f;
-      border: 1px dashed #323c59;
-      border-radius: 6px;
-      padding: 8px 10px;
-      font-size: 0.84rem;
-      color: #c8d0e6;
-      margin-bottom: 10px;
+      background: var(--so-bg);
+      border: 1px dashed var(--so-line-strong);
+      border-radius: 7px;
+      padding: 10px 14px;
+      font-size: var(--so-fs-label);
+      color: var(--so-text);
+      margin-bottom: 12px;
+      line-height: 1.5;
     }
-    .so-table-wrap { overflow-x: auto; }
-    table.so-table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
+    .so-table-wrap { overflow-x: auto; border: 1px solid var(--so-border-soft); border-radius: 8px; }
+    table.so-table { width: 100%; border-collapse: collapse; font-size: var(--so-fs-body); }
     table.so-table th, table.so-table td {
-      border-bottom: 1px solid #252c40;
-      padding: 8px 10px;
+      border-bottom: 1px solid var(--so-border-soft);
+      padding: 11px 12px;
       text-align: left;
-      vertical-align: top;
+      vertical-align: middle;
     }
-    table.so-table th { color: #9ea8c3; font-weight: 600; background: #141824; position: sticky; top: 0; }
-    .so-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; color: #a7c0ff; word-break: break-all; }
+    table.so-table th {
+      color: var(--so-accent);
+      font-weight: 700;
+      font-size: var(--so-fs-label);
+      background: var(--so-bg);
+      border-bottom: 2px solid rgba(242, 124, 17, 0.45);
+      position: sticky;
+      top: 0;
+      z-index: 1;
+    }
+    table.so-table tbody tr:hover { background: rgba(255, 255, 255, 0.025); }
+    .so-id { font-family: var(--so-font-mono); font-size: 0.86em; color: var(--so-gold); word-break: break-all; }
     .so-badge {
       display: inline-block;
-      padding: 2px 7px;
+      padding: 3px 9px;
       border-radius: 999px;
-      font-size: 0.72rem;
+      font-size: var(--so-fs-label);
       font-weight: 600;
-      background: #262e45;
-      color: #c7d1ec;
+      line-height: 1.25;
+      background: var(--so-s2);
+      color: var(--so-text);
+      border: 1px solid var(--so-border);
       white-space: nowrap;
     }
-    .so-badge.custom { background: #264838; color: #9be8c1; }
-    .so-badge.imported_map { background: #3e2e5c; color: #d9c1ff; }
-    .so-badge.merged { background: #28425c; color: #a7d5ff; }
-    .so-badge.pregnant { background: #593550; color: #ffcae8; }
-    .so-badge.recovery { background: #284c4c; color: #a8f0e8; }
-    .so-badge.cycle { background: #494127; color: #ffe7a3; }
-    .so-badge.sk-1 { background: #2c4a3e; color: #9af0c8; }
-    .so-badge.sk-2 { background: #5a2b5e; color: #f6b8ff; }
-    .so-badge.sk-3 { background: #5d2b2b; color: #ffb3b3; }
-    .so-badge.sk-haze { background: #3b2d5c; color: #cfb8ff; }
-    .so-desc { max-width: 520px; color: #dde2ee; line-height: 1.4; }
-    .so-pager { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; font-size: 0.84rem; color: #a5aec4; }
+    .so-badge.custom { background: #1e3b2b; border-color: #3f7d59; color: #9be8c1; }
+    .so-badge.imported_map { background: #3a2d23; border-color: #9e6b35; color: #ffd49c; }
+    .so-badge.merged { background: #26323c; border-color: #4b6d8a; color: #b7d7f4; }
+    .so-badge.pregnant { background: #462637; border-color: #8c4a6b; color: #ffd0e6; }
+    .so-badge.recovery { background: #1f3938; border-color: #417d7a; color: #a8f0e8; }
+    .so-badge.cycle { background: #42351b; border-color: #8c7036; color: #ffe7a3; }
+    .so-badge.sk-1 { background: #1e3b2b; border-color: #3f7d59; color: #9be8c1; }
+    .so-badge.sk-2 { background: #462637; border-color: #8c4a6b; color: #ffd0e6; }
+    .so-badge.sk-3 { background: #4a2020; border-color: #9e4343; color: #ffc2c2; }
+    .so-badge.sk-haze { background: #352745; border-color: #775599; color: #dfc9ff; }
+    .so-badge.blocked { background: #4a2020; border-color: #9e4343; color: #ffc4ce; }
+    .so-desc { max-width: 560px; color: var(--so-text); line-height: 1.45; }
+    .so-pager { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-top: 14px; font-size: var(--so-fs-label); color: var(--so-muted); font-variant-numeric: tabular-nums; }
+    .so-empty { color: var(--so-muted); padding: 14px 12px; }
+    .so-err-txt { color: var(--so-err); }
+    .so-editor-bar {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+      padding: 12px 18px; background: var(--so-bg); border-bottom: 1px solid var(--so-border);
+    }
+    .so-editor-bar strong { color: var(--so-gold); font-size: var(--so-fs-head); font-family: var(--so-font-title); font-weight: normal; }
+    .so-editor-frame { display: block; width: 100%; min-height: 420px; border: 0; background: var(--so-bg); overflow: hidden; }
+    @media (prefers-reduced-motion: reduce) {
+      #sharmat-scenes-app .so-tab,
+      #sharmat-scenes-app .so-scale-btn,
+      #sharmat-scenes-app .so-btn,
+      .so-progress-bar { transition: none; }
+    }
   </style>
 
-  <div class="so-head">
-    <div>
-      <h2 class="so-title">ShARMAT OStim, Profiles, Fertility &amp; Skooma</h2>
-      <p class="so-sub">Manage OStim scene descriptions, per-NPC sexual personalities &amp; kinks, Fertility Mode Reloaded / FMR NG, and Skooma &amp; substance states.</p>
-    </div>
-    <div class="so-row">
-      <a class="so-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export Scenes JSON</a>
+  <div class="so-topbar">
+    <nav class="so-tabs" role="tablist" aria-label="ShARMAT OStim sections">
+      <button type="button" class="so-tab active chim-btn" data-tab="profiles">NPC Profiles</button>
+      <button type="button" class="so-tab chim-btn" data-tab="skooma">Skooma &amp; Substances</button>
+      <button type="button" class="so-tab chim-btn" data-tab="fertility">Fertility &amp; Pregnancy</button>
+      <button type="button" class="so-tab chim-btn" data-tab="history">History</button>
+      <button type="button" class="so-tab chim-btn" data-tab="prompts">Prompts &amp; Tuning</button>
+      <button type="button" class="so-tab chim-btn" data-tab="gates">Gates &amp; Rules</button>
+      <button type="button" class="so-tab chim-btn" data-tab="scenes">OStim Scenes</button>
+    </nav>
+    <div class="so-scale-seg" role="group" aria-label="UI display size">
+      <button type="button" class="so-scale-btn chim-btn" data-scale-pick="standard" title="Compact desktop density">Standard</button>
+      <button type="button" class="so-scale-btn active chim-btn" data-scale-pick="prisma" title="Larger text &amp; hit targets for PrismaUI in-game overlay">PrismaUI</button>
     </div>
   </div>
 
-  <div class="so-tabs">
-    <button type="button" class="so-tab active" data-tab="scenes">OStim Scenes</button>
-    <button type="button" class="so-tab" data-tab="profiles">NPC Profiles</button>
-    <button type="button" class="so-tab" data-tab="fertility">Fertility &amp; Pregnancy</button>
-    <button type="button" class="so-tab" data-tab="skooma">Skooma &amp; Substances</button>
-    <button type="button" class="so-tab" data-tab="prompts">Prompts &amp; Tuning</button>
-    <button type="button" class="so-tab" data-tab="gates">Gates &amp; Rules</button>
-    <button type="button" class="so-tab" data-tab="history">History</button>
-  </div>
-
-  <!-- ==================== TAB 1: OSTIM SCENES ==================== -->
-  <div id="so-panel-scenes" class="so-panel active">
+  <!-- ==================== TAB: OSTIM SCENES ==================== -->
+  <div id="so-panel-scenes" class="so-panel">
+    <div class="so-head">
+      <span class="so-note" style="margin:0;">Import animation-pack JSON/CSV/ZIP scene bundles or edit individual descriptions.</span>
+      <a class="so-btn chim-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export Scenes JSON</a>
+    </div>
     <div class="so-stats">
       <div class="so-stat"><div class="so-stat-val" id="so-stat-total">—</div><div class="so-stat-lbl">Total Scenes</div></div>
       <div class="so-stat"><div class="so-stat-val" id="so-stat-custom">—</div><div class="so-stat-lbl">Custom Edits</div></div>
@@ -231,8 +395,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       </div>
       <div class="so-preview" id="so-edit-preview">Preview will appear here using sample names: Hawke, Twilla, Rikke.</div>
       <div class="so-row">
-        <button type="button" class="so-btn so-btn-primary" id="so-save-btn">Save Scene</button>
-        <button type="button" class="so-btn" id="so-clear-btn">Clear Form</button>
+        <button type="button" class="so-btn so-btn-primary chim-btn" id="so-save-btn">Save Scene</button>
+        <button type="button" class="so-btn chim-btn" id="so-clear-btn">Clear Form</button>
         <span class="so-status" id="so-form-status" style="margin-top:0;"></span>
       </div>
     </div>
@@ -250,7 +414,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <option value="imported_ostim">OStim JSON</option>
           <option value="imported_csv">CSV</option>
         </select>
-        <button type="button" class="so-btn" id="so-filter-reset">Clear Filters</button>
+        <button type="button" class="so-btn chim-btn" id="so-filter-reset">Clear Filters</button>
       </div>
       <div class="so-table-wrap">
         <table class="so-table">
@@ -264,22 +428,22 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
             </tr>
           </thead>
           <tbody id="so-tbody">
-            <tr><td colspan="5" style="color:#959eb8;">Loading scenes...</td></tr>
+            <tr><td colspan="5" style="color:var(--so-muted);">Loading scenes...</td></tr>
           </tbody>
         </table>
       </div>
       <div class="so-pager">
         <span id="so-pager-info">—</span>
         <div class="so-row">
-          <button type="button" class="so-btn so-btn-sm" id="so-prev">Prev</button>
-          <button type="button" class="so-btn so-btn-sm" id="so-next">Next</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="so-prev">Prev</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="so-next">Next</button>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- ==================== TAB 2: NPC PROFILES ==================== -->
-  <div id="so-panel-profiles" class="so-panel">
+  <!-- ==================== TAB: NPC PROFILES (DEFAULT) ==================== -->
+  <div id="so-panel-profiles" class="so-panel active">
     <div class="so-stats">
       <div class="so-stat"><div class="so-stat-val" id="np-stat-listed">—</div><div class="so-stat-lbl">Listed NPCs</div></div>
       <div class="so-stat"><div class="so-stat-val" id="np-stat-cfg">—</div><div class="so-stat-lbl">Configured</div></div>
@@ -292,19 +456,19 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       <div class="so-head" style="margin-bottom:10px;">
         <h3 style="margin:0;">Per-NPC Intimacy Profiles</h3>
         <div class="so-row">
-          <label for="so-gen-model" style="font-size:0.8rem; color:#aab2c8; white-space:nowrap;">Generator Model</label>
-          <select id="so-gen-model" class="so-select" style="width:auto; max-width:300px;" title="Profile Generator Model">
+          <label for="so-gen-model" class="so-inline-lbl">Generator Model</label>
+          <select id="so-gen-model" class="so-select" style="width:auto; min-width:210px; max-width:300px;" title="Profile Generator Model">
             <option value="0">Global Default</option>
           </select>
-          <label for="so-gen-intensity" style="font-size:0.8rem; color:#aab2c8; white-space:nowrap;">Tone Level</label>
-          <select id="so-gen-intensity" class="so-select" style="width:auto; max-width:220px;" title="AI Personality Prompt Intensity (Levels 1–4)">
+          <label for="so-gen-intensity" class="so-inline-lbl">Tone Level</label>
+          <select id="so-gen-intensity" class="so-select" style="width:auto; min-width:210px; max-width:260px;" title="AI Personality Prompt Intensity (Levels 1–4)">
             <option value="tame">1 — Tame / Romantic</option>
             <option value="sensual" selected>2 — Sensual / Natural</option>
             <option value="explicit">3 — Bold / Explicit</option>
             <option value="vulgar">4 — Deeply Vulgar / Raw</option>
           </select>
-          <button type="button" class="so-btn so-btn-primary" id="np-batch-btn">Batch Generate Missing</button>
-          <button type="button" class="so-btn" id="np-refresh-btn">Refresh</button>
+          <button type="button" class="so-btn so-btn-accent chim-btn" id="np-batch-btn">Batch Generate Missing</button>
+          <button type="button" class="so-btn chim-btn" id="np-refresh-btn">Refresh</button>
         </div>
       </div>
       <div class="so-row" style="margin-bottom:10px;">
@@ -332,18 +496,18 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
             </tr>
           </thead>
           <tbody id="np-tbody">
-            <tr><td colspan="6" style="color:#959eb8;">Open this tab to load NPC profiles.</td></tr>
+            <tr><td colspan="6" style="color:var(--so-muted);">Open this tab to load NPC profiles.</td></tr>
           </tbody>
         </table>
       </div>
     </div>
 
     <div class="so-card" id="np-editor-card" style="display:none; padding:0; overflow:hidden;">
-      <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 14px; background:#141824; border-bottom:1px solid #2b3248;">
+      <div class="so-editor-bar">
         <strong id="np-editor-title">Editing NPC</strong>
-        <button type="button" class="so-btn so-btn-sm" id="np-editor-close">Close Editor</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="np-editor-close">Close Editor</button>
       </div>
-      <iframe id="np-editor-frame" style="width:100%; height:780px; border:0; background:#111520;"></iframe>
+      <iframe id="np-editor-frame" class="so-editor-frame" scrolling="no" title="NPC Intimacy Profile Editor"></iframe>
     </div>
 
     <div class="so-card">
@@ -358,7 +522,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <input id="np-bank-secret" class="so-input" type="text">
       </div>
       <div class="so-row">
-        <button type="button" class="so-btn so-btn-primary" id="np-bank-save">Save Tag Banks</button>
+        <button type="button" class="so-btn so-btn-primary chim-btn" id="np-bank-save">Save Tag Banks</button>
         <span class="so-status" id="np-bank-status" style="margin-top:0;"></span>
       </div>
     </div>
@@ -370,8 +534,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <p class="so-note" style="margin:2px 0 0;">Each style drives 4 beats: <strong>in-scene voice</strong>, <strong>own climax cry</strong>, <strong>partner climax reaction</strong> (including when the player climaxes), and <strong>pillow talk</strong>. Edit any built-in style or add your own custom styles.</p>
         </div>
         <div class="so-row">
-          <button type="button" class="so-btn so-btn-sm" id="ss-new-btn">+ New Custom Style</button>
-          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="ss-reset-all-btn">Reset All</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="ss-new-btn">+ New Custom Style</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" id="ss-reset-all-btn">Reset All</button>
         </div>
       </div>
       <div id="ss-pills" class="so-row" style="gap:6px; margin-bottom:12px;"></div>
@@ -406,8 +570,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <textarea id="ss-pillow" class="so-textarea so-textarea-sm"></textarea>
       </div>
       <div class="so-row">
-        <button type="button" class="so-btn so-btn-primary" id="ss-save-btn">Save Style</button>
-        <button type="button" class="so-btn so-btn-danger" id="ss-del-btn">Reset / Delete</button>
+        <button type="button" class="so-btn so-btn-primary chim-btn" id="ss-save-btn">Save Style</button>
+        <button type="button" class="so-btn so-btn-danger chim-btn" id="ss-del-btn">Reset / Delete</button>
         <span class="so-status" id="ss-status" style="margin-top:0;"></span>
       </div>
     </div>
@@ -421,7 +585,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <h3 style="margin:0;">Tracked NPCs (Save Timeline)</h3>
           <p class="so-note" style="margin:2px 0 0;">Updated automatically from Fertility Mode Reloaded (<code>FMR_ImmersiveEffectsUpdate</code>, conception, labor) and FMR NG events. Persists across save reloads.</p>
         </div>
-        <button type="button" class="so-btn" id="fert-refresh-btn">Refresh</button>
+        <button type="button" class="so-btn chim-btn" id="fert-refresh-btn">Refresh</button>
       </div>
       <div class="so-table-wrap">
         <table class="so-table">
@@ -435,7 +599,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
             </tr>
           </thead>
           <tbody id="fert-tbody">
-            <tr><td colspan="5" style="color:#959eb8;">No fertility events received in this save yet.</td></tr>
+            <tr><td colspan="5" style="color:var(--so-muted);">No fertility events received in this save yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -453,8 +617,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       </p>
       <div id="fert-prompts-form"></div>
       <div class="so-row" style="margin-top:12px;">
-        <button type="button" class="so-btn so-btn-primary" id="fert-save-btn">Save Prompts</button>
-        <button type="button" class="so-btn so-btn-danger" id="fert-reset-btn">Reset to Defaults</button>
+        <button type="button" class="so-btn so-btn-primary chim-btn" id="fert-save-btn">Save Prompts</button>
+        <button type="button" class="so-btn so-btn-danger chim-btn" id="fert-reset-btn">Reset to Defaults</button>
         <span class="so-status" id="fert-prompt-status" style="margin-top:0;"></span>
       </div>
     </div>
@@ -475,7 +639,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <h3 style="margin:0;">Active &amp; Tracked Actors (Save Timeline)</h3>
           <p class="so-note" style="margin:2px 0 0;">Updated automatically from <code>consume_item</code> and core <code>consume</code> receipts. Applies CHIM 4 native ffmpeg TTS voice FX (tempo / pitch / wobble) on active turns.</p>
         </div>
-        <button type="button" class="so-btn" id="sk-refresh-btn">Refresh</button>
+        <button type="button" class="so-btn chim-btn" id="sk-refresh-btn">Refresh</button>
       </div>
       <div class="so-row" style="margin-bottom:10px;">
         <input id="sk-test-name" class="so-input" type="text" placeholder="NPC name (or leave blank for Player)" style="max-width:240px;">
@@ -483,13 +647,13 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <option value="player">Player</option>
           <option value="npc">NPC</option>
         </select>
-        <button type="button" class="so-btn so-btn-sm" id="sk-test-l1">Dose L1</button>
-        <button type="button" class="so-btn so-btn-sm" id="sk-test-l2">Dose L2 (Wired)</button>
-        <button type="button" class="so-btn so-btn-sm" id="sk-test-l3">Trigger Withdrawal</button>
-        <button type="button" class="so-btn so-btn-sm" id="sk-test-sap">Sleeping Tree Sap</button>
-        <button type="button" class="so-btn so-btn-danger so-btn-sm" id="sk-test-sober">Sober</button>
-        <button type="button" class="so-btn so-btn-sm" id="sk-test-collapse">Sap Collapse</button>
-        <button type="button" class="so-btn so-btn-sm" id="sk-test-rouse">Rouse</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="sk-test-l1">Dose L1</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="sk-test-l2">Dose L2 (Wired)</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="sk-test-l3">Trigger Withdrawal</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="sk-test-sap">Sleeping Tree Sap</button>
+        <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" id="sk-test-sober">Sober</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="sk-test-collapse">Sap Collapse</button>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="sk-test-rouse">Rouse</button>
       </div>
       <div class="so-status" id="sk-action-status" style="margin-bottom:8px;"></div>
       <div class="so-table-wrap">
@@ -507,7 +671,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
             </tr>
           </thead>
           <tbody id="sk-tbody">
-            <tr><td colspan="8" style="color:#959eb8;">No active Skooma or substance states in this save yet.</td></tr>
+            <tr><td colspan="8" style="color:var(--so-muted);">No active Skooma or substance states in this save yet.</td></tr>
           </tbody>
         </table>
       </div>
@@ -522,8 +686,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <textarea id="sk-match-terms" class="so-textarea so-textarea-sm"></textarea>
       </div>
       <div class="so-row" style="margin-top:12px;">
-        <button type="button" class="so-btn so-btn-primary" id="sk-save-prompts-btn">Save Skooma Prompts</button>
-        <button type="button" class="so-btn so-btn-danger" id="sk-reset-prompts-btn">Reset to Defaults</button>
+        <button type="button" class="so-btn so-btn-primary chim-btn" id="sk-save-prompts-btn">Save Skooma Prompts</button>
+        <button type="button" class="so-btn so-btn-danger chim-btn" id="sk-reset-prompts-btn">Reset to Defaults</button>
         <span class="so-status" id="sk-prompt-status" style="margin-top:0;"></span>
       </div>
     </div>
@@ -532,48 +696,50 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   <!-- ==================== TAB 5: PROMPTS & TUNING STUDIO ==================== -->
   <div id="so-panel-prompts" class="so-panel">
     <style>
-      .pr-studio { display: grid; grid-template-columns: 235px minmax(0, 1fr); gap: 14px; align-items: start; }
-      @media (max-width: 820px) { .pr-studio { grid-template-columns: 1fr; } }
-      .pr-nav { background: #141824; border: 1px solid #2b3248; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 4px; position: sticky; top: 10px; }
-      .pr-cat-btn {
+      .pr-studio { display: grid; grid-template-columns: 270px minmax(0, 1fr); gap: 16px; align-items: start; }
+      @media (max-width: 900px) { .pr-studio { grid-template-columns: 1fr; } }
+      .pr-nav { background: var(--so-s1); border: 1px solid var(--so-border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 5px; position: sticky; top: 10px; }
+      #sharmat-scenes-app .pr-cat-btn {
         display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
-        text-align: left; background: transparent; border: 1px solid transparent; color: #c9d1e6;
-        border-radius: 7px; padding: 8px 10px; font-size: 0.84rem; cursor: pointer;
+        min-height: var(--so-ctrl-h); text-align: left; background: transparent; border: 1px solid transparent; color: var(--so-text);
+        border-radius: 7px; padding: 8px 12px; font-family: var(--so-font-body); font-size: var(--so-fs-label); font-weight: 600; cursor: pointer;
+        transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1), color 160ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .pr-cat-btn:hover { background: #1d2336; }
-      .pr-cat-btn.active { background: #263156; border-color: #4a63d8; color: #fff; font-weight: 600; }
-      .pr-cat-count { font-size: 0.72rem; color: #95a0be; white-space: nowrap; }
-      .pr-cat-count.mod { color: #7ce3a2; font-weight: 600; }
-      .pr-card { background: #141824; border: 1px solid #2b3248; border-radius: 9px; padding: 12px 14px; margin-bottom: 10px; }
-      .pr-card.is-custom { border-color: #3a6b52; }
-      .pr-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
-      .pr-card-title { font-size: 0.92rem; font-weight: 600; color: #f0f3fc; }
-      .pr-key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.75rem; color: #8fb0ff; }
-      .pr-desc { font-size: 0.8rem; color: #9aa4be; margin: 0 0 8px; }
-      .pr-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
-      .pr-chip {
-        background: #1c243b; border: 1px solid #334066; color: #b7c8ff; border-radius: 999px;
-        padding: 2px 8px; font-size: 0.72rem; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; cursor: pointer;
+      #sharmat-scenes-app .pr-cat-btn:hover { background: var(--so-s2); border-color: var(--so-border); }
+      #sharmat-scenes-app .pr-cat-btn.active { background: var(--so-sel-bg); border-color: var(--so-accent); color: var(--so-sel-text); }
+      .pr-cat-count { font-size: var(--so-fs-label); color: var(--so-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .pr-cat-count.mod { color: var(--so-ok); font-weight: 700; }
+      .pr-card { background: var(--so-s1); border: 1px solid var(--so-border); border-radius: 10px; padding: var(--so-pad-card); margin-bottom: 12px; }
+      .pr-card.is-custom { border-color: #4c996b; }
+      .pr-card-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+      .pr-card-title { font-size: var(--so-fs-body); font-weight: 700; color: var(--so-gold); }
+      .pr-key { font-family: var(--so-font-mono); font-size: 0.84em; color: var(--so-muted); }
+      .pr-desc { font-size: var(--so-fs-label); color: var(--so-muted); margin: 0 0 10px; line-height: 1.45; }
+      .pr-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+      #sharmat-scenes-app .pr-chip {
+        min-height: 34px; background: var(--so-s3); border: 1px solid var(--so-line-strong); color: var(--so-gold); border-radius: 999px;
+        padding: 4px 12px; font-size: var(--so-fs-label); font-family: var(--so-font-mono); cursor: pointer;
+        transition: background-color 160ms ease-out, border-color 160ms ease-out, color 160ms ease-out;
       }
-      .pr-chip:hover { background: #2b3759; color: #fff; }
-      .pr-preview { margin-top: 8px; background: #0f131f; border: 1px dashed #323c59; border-radius: 6px; padding: 7px 10px; font-size: 0.8rem; color: #cdd6ef; display: none; white-space: pre-wrap; }
+      #sharmat-scenes-app .pr-chip:hover { background: var(--so-sel-bg); border-color: var(--so-accent); color: var(--so-sel-text); }
+      .pr-preview { margin-top: 10px; background: var(--so-bg); border: 1px dashed var(--so-line-strong); border-radius: 7px; padding: 10px 12px; font-size: var(--so-fs-label); color: var(--so-text); display: none; white-space: pre-wrap; line-height: 1.45; }
     </style>
 
     <div class="so-card">
       <div class="so-row" style="justify-content:space-between;">
         <div class="so-row" style="flex:1;">
-          <input id="pr-search" class="so-input" type="search" placeholder="Search all prompts, cues, actions, or keys..." style="max-width:320px;">
+          <input id="pr-search" class="so-input" type="search" placeholder="Search prompts or keys..." style="flex:1 1 260px; min-width:220px; max-width:420px;">
           <label class="so-check"><input type="checkbox" id="pr-mod-only"> Modified only</label>
         </div>
         <div class="so-row">
-          <button type="button" class="so-btn so-btn-primary so-btn-sm" id="pr-save-cat-btn">Save Category</button>
-          <button type="button" class="so-btn so-btn-sm" id="pr-reset-cat-btn">Reset Category</button>
+          <button type="button" class="so-btn so-btn-primary so-btn-sm chim-btn" id="pr-save-cat-btn">Save Category</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="pr-reset-cat-btn">Reset Category</button>
           <a class="so-btn so-btn-sm" href="<?= $apiUrl ?>?action=export_customizations" download="sharmat-ostim-customizations.json">Export Preset JSON</a>
           <label class="so-btn so-btn-sm">
             Import Preset JSON
             <input type="file" id="pr-import-file" class="so-file-hidden" accept=".json,application/json">
           </label>
-          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="pr-reset-all-btn">Reset All</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" id="pr-reset-all-btn">Reset All</button>
         </div>
       </div>
       <div class="so-status" id="pr-status"></div>
@@ -581,12 +747,12 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
 
     <div class="pr-studio">
       <nav class="pr-nav" id="pr-cat-nav">
-        <div style="color:#959eb8;font-size:0.82rem;padding:8px;">Loading categories...</div>
+        <div style="color:var(--so-muted);font-size:var(--so-fs-label);padding:8px;">Loading categories...</div>
       </nav>
       <div>
         <div id="pr-cat-header" class="so-card" style="padding:10px 14px;margin-bottom:10px;">
-          <strong id="pr-cat-title" style="color:#f4f6fc;">Prompts &amp; Tuning</strong>
-          <div id="pr-cat-desc" style="font-size:0.82rem;color:#9aa4be;margin-top:2px;">Select a category on the left to inspect and edit every prompt, action description, and turn cue.</div>
+          <strong id="pr-cat-title" style="color:var(--so-gold);">Prompts &amp; Tuning</strong>
+          <div id="pr-cat-desc" style="font-size:var(--so-fs-label);color:var(--so-muted);margin-top:2px;">Select a category on the left to inspect and edit every prompt, action description, and turn cue.</div>
         </div>
         <div id="pr-list"></div>
       </div>
@@ -597,33 +763,33 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   <div id="so-panel-gates" class="so-panel">
     <style>
       .gt-note {
-        background: #172033; border: 1px solid #2e456e; border-radius: 9px; padding: 9px 13px;
-        font-size: 0.82rem; color: #c7d6f5; margin-bottom: 12px; line-height: 1.45;
+        background: var(--so-sel-bg); border: 1px solid #9e6b35; border-radius: 10px; padding: 12px 16px;
+        font-size: var(--so-fs-label); color: var(--so-text); margin-bottom: 14px; line-height: 1.5;
       }
-      .gt-note strong { color: #9fc0ff; }
+      .gt-note strong { color: var(--so-sel-text); }
       .gt-row {
-        display: flex; justify-content: space-between; align-items: center; gap: 14px;
-        background: #141824; border: 1px solid #2b3248; border-radius: 9px; padding: 10px 14px; margin-bottom: 8px;
+        display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;
+        background: var(--so-s1); border: 1px solid var(--so-border); border-radius: 10px; padding: 14px 16px; margin-bottom: 10px;
       }
-      .gt-row.is-custom { border-color: #3a6b52; }
-      .gt-meta { flex: 1; min-width: 0; }
-      .gt-ctrl { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-      .gt-num { width: 92px; text-align: right; }
-      .gt-unit { font-size: 0.76rem; color: #95a0be; min-width: 52px; }
-      .gt-switch { display: inline-flex; align-items: center; gap: 7px; font-size: 0.82rem; color: #d5dcef; cursor: pointer; }
-      .gt-switch input[type="checkbox"] { width: 17px; height: 17px; accent-color: #4a63d8; cursor: pointer; }
-      .gt-group-title { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; color: #9db0dc; margin: 14px 0 8px; font-weight: 700; }
-      .gt-sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
-      .gt-sim-res { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px; margin-top: 10px; }
-      .gt-sim-card { background: #10141f; border: 1px solid #2a334a; border-radius: 8px; padding: 9px 11px; }
-      .gt-sim-card.allow { border-color: #2f6b4b; }
-      .gt-sim-card.block { border-color: #6b2f3b; }
-      .gt-sim-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 3px; }
-      .gt-sim-reason { font-size: 0.77rem; color: #aeb8d2; line-height: 1.35; }
-      .gt-eff-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
-      .gt-pill { background: #1b2338; border: 1px solid #313f63; border-radius: 999px; padding: 3px 9px; font-size: 0.75rem; color: #c7d4f4; }
-      .gt-pill.on { border-color: #367050; color: #95eab9; }
-      .gt-pill.off { border-color: #703642; color: #ffa8b6; }
+      .gt-row.is-custom { border-color: #4c996b; }
+      .gt-meta { flex: 1 1 280px; min-width: 0; }
+      .gt-ctrl { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+      .gt-num { width: 106px !important; text-align: right; font-variant-numeric: tabular-nums; }
+      .gt-unit { font-size: var(--so-fs-label); color: var(--so-muted); min-width: 52px; }
+      .gt-switch { display: inline-flex; align-items: center; gap: 10px; font-size: var(--so-fs-label); font-weight: 600; color: var(--so-text); cursor: pointer; min-height: var(--so-ctrl-sm-h); }
+      .gt-switch input[type="checkbox"] { width: var(--so-check-sz); height: var(--so-check-sz); accent-color: var(--so-accent); cursor: pointer; }
+      .gt-group-title { font-size: var(--so-fs-label); text-transform: none; color: var(--so-gold); margin: 16px 0 8px; font-weight: 700; border-bottom: 1px solid var(--so-border-soft); padding-bottom: 4px; }
+      .gt-sim-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px; margin-bottom: 12px; }
+      .gt-sim-res { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin-top: 12px; }
+      .gt-sim-card { background: var(--so-bg); border: 1px solid var(--so-border); border-radius: 9px; padding: 12px 14px; }
+      .gt-sim-card.allow { border-color: #4c996b; }
+      .gt-sim-card.block { border-color: #bd5858; }
+      .gt-sim-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+      .gt-sim-reason { font-size: var(--so-fs-label); color: var(--so-muted); line-height: 1.4; }
+      .gt-eff-bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+      .gt-pill { background: var(--so-s3); border: 1px solid var(--so-line-strong); border-radius: 999px; padding: 5px 12px; font-size: var(--so-fs-label); color: var(--so-text); font-variant-numeric: tabular-nums; }
+      .gt-pill.on { border-color: #4c996b; color: var(--so-ok); }
+      .gt-pill.off { border-color: #bd5858; color: var(--so-err); }
     </style>
 
     <div class="gt-note">
@@ -633,18 +799,18 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     <div class="so-card">
       <div class="so-row" style="justify-content:space-between;">
         <div class="so-row" style="flex:1;">
-          <input id="gt-search" class="so-input" type="search" placeholder="Search actions, injections, rules, or keys..." style="max-width:320px;">
+          <input id="gt-search" class="so-input" type="search" placeholder="Search rules or keys..." style="flex:1 1 260px; min-width:220px; max-width:420px;">
           <label class="so-check"><input type="checkbox" id="gt-mod-only"> Modified only</label>
         </div>
         <div class="so-row">
-          <button type="button" class="so-btn so-btn-primary so-btn-sm" id="gt-save-cat-btn">Save Section</button>
-          <button type="button" class="so-btn so-btn-sm" id="gt-reset-cat-btn">Reset Section</button>
+          <button type="button" class="so-btn so-btn-primary so-btn-sm chim-btn" id="gt-save-cat-btn">Save Section</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="gt-reset-cat-btn">Reset Section</button>
           <a class="so-btn so-btn-sm" href="<?= $apiUrl ?>?action=export_customizations" download="sharmat-ostim-customizations.json">Export Preset JSON</a>
           <label class="so-btn so-btn-sm">
             Import Preset JSON
             <input type="file" id="gt-import-file" class="so-file-hidden" accept=".json,application/json">
           </label>
-          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="gt-reset-all-btn">Reset All Rules</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" id="gt-reset-all-btn">Reset All Rules</button>
         </div>
       </div>
       <div class="so-status" id="gt-status"></div>
@@ -652,12 +818,12 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
 
     <div class="pr-studio">
       <nav class="pr-nav" id="gt-cat-nav">
-        <div style="color:#959eb8;font-size:0.82rem;padding:8px;">Loading rules...</div>
+        <div style="color:var(--so-muted);font-size:var(--so-fs-label);padding:8px;">Loading rules...</div>
       </nav>
       <div>
         <div class="so-card" style="padding:10px 14px;margin-bottom:10px;">
-          <strong id="gt-cat-title" style="color:#f4f6fc;">Gates &amp; Rules</strong>
-          <div id="gt-cat-desc" style="font-size:0.82rem;color:#9aa4be;margin-top:2px;">Control core CHIM settings, action toggles, prompt injections, arousal curves, privacy rules, worker discounts, turn caps, and simulate gates live.</div>
+          <strong id="gt-cat-title" style="color:var(--so-gold);">Gates &amp; Rules</strong>
+          <div id="gt-cat-desc" style="font-size:var(--so-fs-label);color:var(--so-muted);margin-top:2px;">Control core CHIM settings, action toggles, prompt injections, arousal curves, privacy rules, worker discounts, turn caps, and simulate gates live.</div>
         </div>
         <div id="gt-content"></div>
       </div>
@@ -691,25 +857,25 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
             <option value="fmr_training">fmr_training</option>
           </select>
           <input id="hs-actor" class="so-input" type="text" placeholder="Filter actor..." style="max-width:160px;">
-          <button type="button" class="so-btn so-btn-sm" id="hs-refresh-btn">Refresh</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="hs-refresh-btn">Refresh</button>
         </div>
         <div class="so-row">
           <a class="so-btn so-btn-sm" href="<?= $apiUrl ?>?action=history_export" download="sharmat-ostim-history.json">Export JSON</a>
-          <button type="button" class="so-btn so-btn-danger so-btn-sm" id="hs-clear-btn">Clear Log</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" id="hs-clear-btn">Clear Log</button>
         </div>
       </div>
       <div class="so-status" id="hs-status"></div>
       <div class="so-table-wrap">
         <table class="so-table">
           <thead><tr><th style="width:155px;">Time</th><th style="width:140px;">Kind</th><th style="width:180px;">Actors</th><th style="width:170px;">Scene</th><th>Summary</th></tr></thead>
-          <tbody id="hs-tbody"><tr><td colspan="5" style="color:#959eb8;">Open this tab to load history...</td></tr></tbody>
+          <tbody id="hs-tbody"><tr><td colspan="5" style="color:var(--so-muted);">Open this tab to load history...</td></tr></tbody>
         </table>
       </div>
       <div class="so-pager">
         <span id="hs-pager-info">—</span>
         <div class="so-row">
-          <button type="button" class="so-btn so-btn-sm" id="hs-prev">Prev</button>
-          <button type="button" class="so-btn so-btn-sm" id="hs-next">Next</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="hs-prev">Prev</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="hs-next">Next</button>
         </div>
       </div>
     </div>
@@ -724,12 +890,33 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   const SETTINGS_API = root.dataset.settingsApi || '';
   const state = {
     page: 1, pages: 1, perPage: 40, items: [],
-    fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, historyLoaded: false, genModelLoaded: false,
+    scenesLoaded: false, fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, historyLoaded: false, genModelLoaded: false,
     npcItems: [], promptCats: [], promptItems: [], activePromptCat: 'in_scene',
     tuningCats: [], tuningItems: [], coreSections: [], coreConnectors: {}, activeGateCat: 'core_settings',
     historyPage: 1, historyPages: 1,
   };
   const $ = (id) => document.getElementById(id);
+  const SCALE_KEY = 'sharmat_ostim_ui_scale';
+
+  function applyScale(scale) {
+    const s = scale === 'standard' ? 'standard' : 'prisma';
+    root.dataset.scale = s;
+    root.querySelectorAll('[data-scale-pick]').forEach((b) => b.classList.toggle('active', b.dataset.scalePick === s));
+    try { localStorage.setItem(SCALE_KEY, s); } catch (_) {}
+    const fr = $('np-editor-frame');
+    if (fr && fr.contentWindow) {
+      try { fr.contentWindow.postMessage({ type: 'sharmat-ui-scale', scale: s }, '*'); } catch (_) {}
+    }
+  }
+  root.querySelectorAll('[data-scale-pick]').forEach((btn) => {
+    btn.addEventListener('click', () => applyScale(btn.dataset.scalePick));
+  });
+  let initScale = 'prisma';
+  try { const saved = localStorage.getItem(SCALE_KEY); if (saved === 'standard' || saved === 'prisma') initScale = saved; } catch (_) {}
+  applyScale(initScale);
+  window.addEventListener('storage', (e) => {
+    if (e.key === SCALE_KEY && (e.newValue === 'standard' || e.newValue === 'prisma')) applyScale(e.newValue);
+  });
 
   function esc(v) {
     return String(v ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -741,13 +928,60 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     el.className = 'so-status' + (kind ? ' ' + kind : '');
   }
 
+  // Auto-size inline NPC editor iframe (rAF-scheduled, no fixed 780px / double scrollbar / RO loop)
+  let npFrameObserver = null;
+  let npResizeRaf = 0;
+  function syncNpcFrameHeight() {
+    if (npResizeRaf) cancelAnimationFrame(npResizeRaf);
+    npResizeRaf = requestAnimationFrame(() => {
+      npResizeRaf = 0;
+      const fr = $('np-editor-frame');
+      if (!fr) return;
+      try {
+        const doc = fr.contentDocument;
+        if (!doc || !doc.body) return;
+        const target = doc.getElementById('so-npc-tab') || doc.body;
+        const h = Math.max(420, Math.ceil(Math.max(doc.documentElement.scrollHeight, doc.body.scrollHeight, target.scrollHeight)) + 16);
+        if (Math.abs((fr.offsetHeight || 0) - h) > 4) {
+          fr.style.height = h + 'px';
+        }
+      } catch (_) {}
+    });
+  }
+  window.addEventListener('message', (e) => {
+    if (e.data && e.data.type === 'sharmat-npc-resize') {
+      syncNpcFrameHeight();
+    }
+  });
+  $('np-editor-frame').addEventListener('load', () => {
+    try {
+      const doc = $('np-editor-frame').contentDocument;
+      if (npFrameObserver) npFrameObserver.disconnect();
+      if (doc) {
+        if (doc.documentElement) doc.documentElement.style.overflow = 'hidden';
+        if (doc.body) doc.body.style.overflow = 'hidden';
+      }
+      if (typeof ResizeObserver !== 'undefined' && doc) {
+        const target = doc.getElementById('so-npc-tab') || doc.body;
+        npFrameObserver = new ResizeObserver(() => syncNpcFrameHeight());
+        npFrameObserver.observe(target);
+      }
+      if ($('np-editor-frame').contentWindow) {
+        $('np-editor-frame').contentWindow.postMessage({ type: 'sharmat-ui-scale', scale: root.dataset.scale || 'prisma' }, '*');
+      }
+      syncNpcFrameHeight();
+    } catch (_) {}
+  });
+
   // ---- Tabs ----
   document.querySelectorAll('.so-tab').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.dataset.tab;
       document.querySelectorAll('.so-tab').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.so-panel').forEach((p) => p.classList.toggle('active', p.id === 'so-panel-' + target));
-      if (target === 'fertility' && !state.fertLoaded) {
+      if (target === 'scenes' && !state.scenesLoaded) {
+        loadList(1);
+      } else if (target === 'fertility' && !state.fertLoaded) {
         loadFertility();
       } else if (target === 'profiles' && !state.profilesLoaded) {
         loadGenModelChoices();
@@ -800,6 +1034,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   }
 
   async function loadList(page = state.page) {
+    state.scenesLoaded = true;
     state.page = page;
     const params = new URLSearchParams({
       action: 'list',
@@ -812,7 +1047,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     const res = await fetch(`${API}?${params.toString()}`, { credentials: 'same-origin' });
     const data = await res.json();
     if (!data.ok) {
-      $('so-tbody').innerHTML = `<tr><td colspan="5" style="color:#ff9ba9;">${esc(data.error || 'Failed to load scenes.')}</td></tr>`;
+      $('so-tbody').innerHTML = `<tr><td colspan="5" style="color:var(--so-err);">${esc(data.error || 'Failed to load scenes.')}</td></tr>`;
       return;
     }
     state.items = data.items || [];
@@ -820,7 +1055,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     updateStats(data.stats);
 
     if (state.items.length === 0) {
-      $('so-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No scenes match the current filter. Upload a JSON bundle or import an OStim folder above.</td></tr>';
+      $('so-tbody').innerHTML = '<tr><td colspan="5" style="color:var(--so-muted);">No scenes match the current filter. Upload a JSON bundle or import an OStim folder above.</td></tr>';
     } else {
       $('so-tbody').innerHTML = state.items.map((row, idx) => {
         const sub = [row.name, row.modpack, row.furniture ? 'on ' + row.furniture : ''].filter(Boolean).join(' · ');
@@ -831,8 +1066,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <td class="so-desc">${esc(row.description)}</td>
           <td>
             <div class="so-row" style="gap:6px;">
-              <button type="button" class="so-btn so-btn-sm" data-edit="${idx}">Edit</button>
-              <button type="button" class="so-btn so-btn-danger so-btn-sm" data-del="${esc(row.scene_id)}">Delete</button>
+              <button type="button" class="so-btn so-btn-sm chim-btn" data-edit="${idx}">Edit</button>
+              <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-del="${esc(row.scene_id)}">Delete</button>
             </div>
           </td>
         </tr>`;
@@ -1149,7 +1384,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     const res = await fetch(`${API}?${params.toString()}`, { credentials: 'same-origin' });
     const data = await res.json();
     if (!data.ok) {
-      $('np-tbody').innerHTML = `<tr><td colspan="6" style="color:#ff9ba9;">${esc(data.error || 'Failed to load NPCs.')}</td></tr>`;
+      $('np-tbody').innerHTML = `<tr><td colspan="6" style="color:var(--so-err);">${esc(data.error || 'Failed to load NPCs.')}</td></tr>`;
       return;
     }
     state.npcItems = data.items || [];
@@ -1161,7 +1396,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     $('np-stat-miss').textContent = String(st.missing ?? 0);
 
     if (!state.npcItems.length) {
-      $('np-tbody').innerHTML = '<tr><td colspan="6" style="color:#959eb8;">No NPCs match the current filter.</td></tr>';
+      $('np-tbody').innerHTML = '<tr><td colspan="6" style="color:var(--so-muted);">No NPCs match the current filter.</td></tr>';
       return;
     }
     $('np-tbody').innerHTML = state.npcItems.map((n) => {
@@ -1182,8 +1417,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <td>${esc(roles || '—')}</td>
         <td>
           <div class="so-row" style="gap:6px;">
-            <button type="button" class="so-btn so-btn-sm" data-np-edit="${n.character_id}" data-np-name="${esc(n.name)}">Edit</button>
-            <button type="button" class="so-btn so-btn-sm" data-np-gen="${n.character_id}" data-np-name="${esc(n.name)}">AI Gen</button>
+            <button type="button" class="so-btn so-btn-sm chim-btn" data-np-edit="${n.character_id}" data-np-name="${esc(n.name)}">Edit</button>
+            <button type="button" class="so-btn so-btn-sm chim-btn" data-np-gen="${n.character_id}" data-np-name="${esc(n.name)}">AI Gen</button>
           </div>
         </td>
       </tr>`;
@@ -1285,7 +1520,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   function renderSpeakStylePills() {
     $('ss-pills').innerHTML = speakStylesCache.map((s) => {
       const act = s.id === activeStyleId;
-      const cls = act ? 'so-btn so-btn-sm so-btn-primary' : 'so-btn so-btn-sm';
+      const cls = act ? 'so-btn so-btn-sm so-btn-accent chim-btn' : 'so-btn so-btn-sm chim-btn';
       const star = s.builtin ? '' : ' *';
       return `<button type="button" class="${cls}" data-ss-pick="${esc(s.id)}">${esc(s.label || s.id)}${star}</button>`;
     }).join('');
@@ -1433,7 +1668,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     if (stData.ok) {
       const actors = stData.actors || [];
       if (!actors.length) {
-        $('fert-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No fertility events received in this save yet.</td></tr>';
+        $('fert-tbody').innerHTML = '<tr><td colspan="5" style="color:var(--so-muted);">No fertility events received in this save yet.</td></tr>';
       } else {
         $('fert-tbody').innerHTML = actors.map((a) => {
           const detail = a.stage === 'pregnant' ? `${a.progress}%`
@@ -1525,7 +1760,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     $('sk-stat-addicted').textContent = String(add);
 
     if (!actors.length) {
-      $('sk-tbody').innerHTML = '<tr><td colspan="8" style="color:#959eb8;">No active Skooma or substance states in this save yet.</td></tr>';
+      $('sk-tbody').innerHTML = '<tr><td colspan="8" style="color:var(--so-muted);">No active Skooma or substance states in this save yet.</td></tr>';
       return;
     }
     $('sk-tbody').innerHTML = actors.map((a) => {
@@ -1535,11 +1770,11 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       const bgBadge = bg === 'stiffed' ? '<span class="so-badge sk-3">stiffed</span>'
         : bg === 'owed' || bg === 'in_scene_owed' ? `<span class="so-badge sk-2">${esc(bg)}</span>`
         : bg === 'paid_upfront' || bg === 'settled' ? `<span class="so-badge sk-1">${esc(bg)}</span>`
-        : '<span style="color:#77819b;">—</span>';
+        : '<span style="color:var(--so-muted);">—</span>';
       const npcExtras = (!a.is_player && a.character_id > 0)
-        ? `<button type="button" class="so-btn so-btn-sm" data-sk-op="give_bottle" data-sk-actor='${esc(payloadBase)}' title="Simulate handing over a Skooma bottle">Bottle</button>
-           <button type="button" class="so-btn so-btn-sm" data-sk-op="test_idle" data-sk-actor='${esc(payloadBase)}' title="Trigger stage idle & SpeedMult in-game">FX</button>
-           <button type="button" class="so-btn so-btn-sm" data-sk-op="test_bark" data-sk-actor='${esc(payloadBase)}' title="Trigger short withdrawal craving bark">Bark</button>`
+        ? `<button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="give_bottle" data-sk-actor='${esc(payloadBase)}' title="Simulate handing over a Skooma bottle">Bottle</button>
+           <button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="test_idle" data-sk-actor='${esc(payloadBase)}' title="Trigger stage idle & SpeedMult in-game">FX</button>
+           <button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="test_bark" data-sk-actor='${esc(payloadBase)}' title="Trigger short withdrawal craving bark">Bark</button>`
         : '';
       return `<tr>
         <td>${esc(a.is_player ? (a.name || 'Player') + ' (Player)' : (a.name || 'NPC #' + a.character_id))}</td>
@@ -1548,15 +1783,15 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         <td>${esc(a.hours_left ?? 0)}h</td>
         <td>${esc(a.doses_72h ?? 0)}</td>
         <td>${bgBadge}</td>
-        <td style="font-size:0.78rem;color:#b7c1db;">${esc(skTtsSummary(a, fxOn, tempo))}</td>
+        <td style="font-size:var(--so-fs-label);color:var(--so-text);">${esc(skTtsSummary(a, fxOn, tempo))}</td>
         <td>
           <div class="so-row" style="gap:4px;">
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L1</button>
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="2" data-sk-sub="redwater_skooma" data-sk-actor='${esc(payloadBase)}'>L2</button>
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="3" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L3</button>
-            <button type="button" class="so-btn so-btn-sm" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="sleeping_tree_sap" data-sk-actor='${esc(payloadBase)}'>Sap</button>
+            <button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L1</button>
+            <button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="set_stage" data-sk-stage="2" data-sk-sub="redwater_skooma" data-sk-actor='${esc(payloadBase)}'>L2</button>
+            <button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="set_stage" data-sk-stage="3" data-sk-sub="skooma" data-sk-actor='${esc(payloadBase)}'>L3</button>
+            <button type="button" class="so-btn so-btn-sm chim-btn" data-sk-op="set_stage" data-sk-stage="1" data-sk-sub="sleeping_tree_sap" data-sk-actor='${esc(payloadBase)}'>Sap</button>
             ${npcExtras}
-            <button type="button" class="so-btn so-btn-danger so-btn-sm" data-sk-op="sober" data-sk-actor='${esc(payloadBase)}'>Sober</button>
+            <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-sk-op="sober" data-sk-actor='${esc(payloadBase)}'>Sober</button>
           </div>
         </td>
       </tr>`;
@@ -1699,13 +1934,13 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       const catItems = state.promptItems.filter((it) => it.category === c.id);
       const modCount = catItems.filter((it) => it.customized).length;
       const badge = modCount > 0 ? `${modCount}/${catItems.length}` : `${catItems.length}`;
-      return `<button type="button" class="pr-cat-btn ${c.id === state.activePromptCat ? 'active' : ''}" data-pr-cat="${esc(c.id)}">`
+      return `<button type="button" class="pr-cat-btn ${c.id === state.activePromptCat ? 'active' : ''} chim-btn" data-pr-cat="${esc(c.id)}">`
         + `<span>${esc(c.label)}</span>`
         + `<span class="pr-cat-count ${modCount > 0 ? 'mod' : ''}">${esc(badge)}</span>`
         + `</button>`;
     }).join('');
-    nav.innerHTML = html + `<div style="border-top:1px solid #262e45;margin-top:6px;padding-top:6px;">`
-      + `<button type="button" class="pr-cat-btn" id="pr-jump-styles"><span>Speak Styles (20 × 4)</span><span class="pr-cat-count">→</span></button>`
+    nav.innerHTML = html + `<div style="border-top:1px solid var(--so-border-soft);margin-top:6px;padding-top:6px;">`
+      + `<button type="button" class="pr-cat-btn chim-btn" id="pr-jump-styles"><span>Speak Styles (20 × 4)</span><span class="pr-cat-count">→</span></button>`
       + `</div>`;
     nav.querySelectorAll('[data-pr-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1742,14 +1977,14 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     });
 
     if (!filtered.length) {
-      $('pr-list').innerHTML = '<div class="so-card" style="color:#959eb8;">No matching prompts.</div>';
+      $('pr-list').innerHTML = '<div class="so-card" style="color:var(--so-muted);">No matching prompts.</div>';
       return;
     }
 
     $('pr-list').innerHTML = filtered.map((it) => {
       const wrap = it.store === 'registry' ? ['{', '}'] : ['{{', '}}'];
       const chips = (it.placeholders || []).map((p) =>
-        `<button type="button" class="pr-chip" data-pr-insert="${esc(wrap[0] + p + wrap[1])}" data-pr-key="${esc(it.key)}">${esc(wrap[0] + p + wrap[1])}</button>`
+        `<button type="button" class="pr-chip chim-btn" data-pr-insert="${esc(wrap[0] + p + wrap[1])}" data-pr-key="${esc(it.key)}">${esc(wrap[0] + p + wrap[1])}</button>`
       ).join('');
       const rows = it.key === 'profile_generator_system' ? 14 : 3;
       return `<div class="pr-card ${it.customized ? 'is-custom' : ''}" data-pr-card="${esc(it.key)}" data-pr-store="${esc(it.store)}">`
@@ -1761,9 +1996,9 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         + (chips ? `<div class="pr-chips">${chips}</div>` : '')
         + `<textarea class="so-textarea" rows="${rows}" data-pr-ta="${esc(it.key)}" data-pr-store="${esc(it.store)}">${esc(it.value)}</textarea>`
         + `<div class="so-row" style="margin-top:8px;">`
-        + `<button type="button" class="so-btn so-btn-primary so-btn-sm" data-pr-save="${esc(it.key)}" data-pr-store="${esc(it.store)}">Save</button>`
-        + `<button type="button" class="so-btn so-btn-sm" data-pr-prev="${esc(it.key)}" data-pr-store="${esc(it.store)}">Preview</button>`
-        + `<button type="button" class="so-btn so-btn-danger so-btn-sm" data-pr-reset="${esc(it.key)}" data-pr-store="${esc(it.store)}">Reset</button>`
+        + `<button type="button" class="so-btn so-btn-primary so-btn-sm chim-btn" data-pr-save="${esc(it.key)}" data-pr-store="${esc(it.store)}">Save</button>`
+        + `<button type="button" class="so-btn so-btn-sm chim-btn" data-pr-prev="${esc(it.key)}" data-pr-store="${esc(it.store)}">Preview</button>`
+        + `<button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-pr-reset="${esc(it.key)}" data-pr-store="${esc(it.store)}">Reset</button>`
         + `</div>`
         + `<div class="pr-preview" data-pr-prevbox="${esc(it.key)}"></div>`
         + `</div>`;
@@ -1925,7 +2160,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     const coreCount = state.coreSections.reduce((sum, s) => sum + ((s.settings || []).length), 0);
     const items = [];
     items.push(
-      `<button type="button" class="pr-cat-btn ${state.activeGateCat === 'core_settings' ? 'active' : ''}" data-gt-cat="core_settings">`
+      `<button type="button" class="pr-cat-btn ${state.activeGateCat === 'core_settings' ? 'active' : ''} chim-btn" data-gt-cat="core_settings">`
       + `<span>Core Settings (Live)</span>`
       + `<span class="pr-cat-count">${coreCount || '—'}</span></button>`
     );
@@ -1934,14 +2169,14 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       const modCount = catItems.filter((it) => it.customized).length;
       const badge = modCount > 0 ? `${modCount}/${catItems.length}` : `${catItems.length}`;
       items.push(
-        `<button type="button" class="pr-cat-btn ${state.activeGateCat === c.id ? 'active' : ''}" data-gt-cat="${esc(c.id)}">`
+        `<button type="button" class="pr-cat-btn ${state.activeGateCat === c.id ? 'active' : ''} chim-btn" data-gt-cat="${esc(c.id)}">`
         + `<span>${esc(c.label)}</span>`
         + `<span class="pr-cat-count ${modCount > 0 ? 'mod' : ''}">${esc(badge)}</span></button>`
       );
     }
     items.push(
-      `<div style="border-top:1px solid #262e45;margin-top:6px;padding-top:6px;">`
-      + `<button type="button" class="pr-cat-btn ${state.activeGateCat === 'simulator' ? 'active' : ''}" data-gt-cat="simulator">`
+      `<div style="border-top:1px solid var(--so-border-soft);margin-top:6px;padding-top:6px;">`
+      + `<button type="button" class="pr-cat-btn ${state.activeGateCat === 'simulator' ? 'active' : ''} chim-btn" data-gt-cat="simulator">`
       + `<span>Gate Simulator</span><span class="pr-cat-count mod">Test</span></button>`
       + `</div>`
     );
@@ -1959,7 +2194,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     $('gt-cat-title').textContent = 'Core Settings (Live Sync)';
     $('gt-cat-desc').textContent = 'Directly reads and updates CHIM\'s main plugin settings for sharmat-ostim without leaving this page.';
     if (!state.coreSections.length) {
-      container.innerHTML = '<div class="so-card" style="color:#959eb8;">Live settings endpoint unavailable in this view. Use CHIM\'s plugin Settings panel to edit core switches.</div>';
+      container.innerHTML = '<div class="so-card" style="color:var(--so-muted);">Live settings endpoint unavailable in this view. Use CHIM\'s plugin Settings panel to edit core switches.</div>';
       return;
     }
     const llmRows = Array.isArray(state.coreConnectors.llm) ? state.coreConnectors.llm : [];
@@ -1997,7 +2232,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         );
       }
     }
-    container.innerHTML = html.join('') || '<div class="so-card" style="color:#959eb8;">No core settings match your search.</div>';
+    container.innerHTML = html.join('') || '<div class="so-card" style="color:var(--so-muted);">No core settings match your search.</div>';
     container.querySelectorAll('input[type="checkbox"][data-core-key]').forEach((cb) => {
       cb.addEventListener('change', () => {
         const sp = cb.parentElement.querySelector('span');
@@ -2012,13 +2247,13 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     container.innerHTML = `
       <div class="so-card">
         <div class="so-row" style="margin-bottom:10px;">
-          <span style="font-size:0.8rem;color:#9aa4be;">Presets:</span>
-          <button type="button" class="so-btn so-btn-sm" data-sim-preset="stranger">Shy Stranger</button>
-          <button type="button" class="so-btn so-btn-sm" data-sim-preset="friend">Warm Friend</button>
-          <button type="button" class="so-btn so-btn-sm" data-sim-preset="lover">Devoted Lover</button>
-          <button type="button" class="so-btn so-btn-sm" data-sim-preset="worker">Unpaid Worker</button>
-          <button type="button" class="so-btn so-btn-sm" data-sim-preset="skooma">Skooma Stage 2</button>
-          <button type="button" class="so-btn so-btn-sm" data-sim-preset="crowd">Crowded Tavern</button>
+          <span style="font-size:var(--so-fs-label);color:var(--so-muted);">Presets:</span>
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-sim-preset="stranger">Shy Stranger</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-sim-preset="friend">Warm Friend</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-sim-preset="lover">Devoted Lover</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-sim-preset="worker">Unpaid Worker</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-sim-preset="skooma">Skooma Stage 2</button>
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-sim-preset="crowd">Crowded Tavern</button>
         </div>
         <div class="gt-sim-grid">
           <div class="so-field"><label>Actor Name</label><input id="sim-name" class="so-input" value="Lydia"></div>
@@ -2040,9 +2275,9 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <label class="so-check"><input type="checkbox" id="sim-worker"> Adult Worker</label>
           <label class="so-check"><input type="checkbox" id="sim-paid"> Worker Paid / Waived</label>
           <label class="so-check"><input type="checkbox" id="sim-stiff"> Bargain Stiffed</label>
-          <button type="button" class="so-btn so-btn-primary so-btn-sm" id="sim-run-btn">Simulate Gates</button>
+          <button type="button" class="so-btn so-btn-primary so-btn-sm chim-btn" id="sim-run-btn">Simulate Gates</button>
         </div>
-        <div id="sim-out"><div style="color:#959eb8;font-size:0.84rem;">Click <strong>Simulate Gates</strong> or pick a preset to inspect all 18 actions.</div></div>
+        <div id="sim-out"><div style="color:var(--so-muted);font-size:var(--so-fs-label);">Click <strong>Simulate Gates</strong> or pick a preset to inspect all 18 actions.</div></div>
       </div>
     `;
 
@@ -2086,7 +2321,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         body: JSON.stringify(body),
       });
       const data = await res.json();
-      if (!data.ok) { $('sim-out').innerHTML = `<div style="color:#ff9ba9;">${esc(data.error || 'Simulation failed.')}</div>`; return; }
+      if (!data.ok) { $('sim-out').innerHTML = `<div style="color:var(--so-err);">${esc(data.error || 'Simulation failed.')}</div>`; return; }
       const eff = data.effective || {};
       const effBar = `<div class="gt-eff-bar">`
         + `<span class="gt-pill">Min Hug: ${eff.min_hug ?? '—'}</span>`
@@ -2098,8 +2333,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         + `</div>`;
       const cards = (data.results || []).map((r) =>
         `<div class="gt-sim-card ${r.allowed ? 'allow' : 'block'}">`
-        + `<div class="gt-sim-head"><strong style="font-size:0.86rem;color:#f1f4fc;">${esc(r.action)}</strong>`
-        + `<span class="so-badge ${r.allowed ? 'custom' : ''}" style="${r.allowed ? '' : 'background:#4a2029;color:#ffc4ce;'}">${r.allowed ? 'ALLOWED' : 'BLOCKED'}</span></div>`
+        + `<div class="gt-sim-head"><strong style="font-size:var(--so-fs-body);color:var(--so-text);">${esc(r.action)}</strong>`
+        + `<span class="so-badge ${r.allowed ? 'custom' : 'blocked'}">${r.allowed ? 'ALLOWED' : 'BLOCKED'}</span></div>`
         + `<div class="gt-sim-reason">${esc(r.reason)}</div></div>`
       ).join('');
       const injPills = (data.injections || []).map((inj) =>
@@ -2159,7 +2394,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     });
 
     if (!filtered.length) {
-      container.innerHTML = '<div class="so-card" style="color:#959eb8;">No matching tuning rules.</div>';
+      container.innerHTML = '<div class="so-card" style="color:var(--so-muted);">No matching tuning rules.</div>';
       return;
     }
 
@@ -2173,10 +2408,10 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       return `<div class="gt-row ${it.customized ? 'is-custom' : ''}">`
         + `<div class="gt-meta">`
         + `<div><span class="pr-card-title">${esc(it.label)}</span> <span class="pr-key">${esc(it.key)}</span> ${badge}</div>`
-        + `<p class="pr-desc" style="margin:2px 0 0;">${esc(it.description)} <span style="color:#7784a6;">Default: ${esc(defTxt)}.</span></p>`
+        + `<p class="pr-desc" style="margin:2px 0 0;">${esc(it.description)} <span style="color:var(--so-muted);">Default: ${esc(defTxt)}.</span></p>`
         + `</div>`
         + `<div class="gt-ctrl">${ctrl}`
-        + (it.customized ? `<button type="button" class="so-btn so-btn-danger so-btn-sm" data-gt-reset="${esc(it.key)}">Reset</button>` : '')
+        + (it.customized ? `<button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-gt-reset="${esc(it.key)}">Reset</button>` : '')
         + `</div></div>`;
     }).join('');
 
@@ -2320,14 +2555,14 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     $('hs-stat-invites').textContent = String(bk.npc_invite ?? 0);
     const items = Array.isArray(data.items) ? data.items : [];
     if (!items.length) {
-      $('hs-tbody').innerHTML = '<tr><td colspan="5" style="color:#959eb8;">No logged events match your filter yet.</td></tr>';
+      $('hs-tbody').innerHTML = '<tr><td colspan="5" style="color:var(--so-muted);">No logged events match your filter yet.</td></tr>';
     } else {
       $('hs-tbody').innerHTML = items.map((r) => {
         const dt = r.at ? new Date(r.at * 1000).toLocaleString() : '—';
         const actors = Array.isArray(r.actors) ? r.actors.join(', ') : '';
         const sc = r.scene_name || r.scene_id || '—';
         return `<tr>`
-          + `<td style="white-space:nowrap;font-size:0.78rem;color:#9ea8c3;">${esc(dt)}</td>`
+          + `<td style="white-space:nowrap;font-size:var(--so-fs-label);color:var(--so-muted);">${esc(dt)}</td>`
           + `<td><span class="so-badge">${esc(r.kind || 'event')}</span>${r.npc_only ? ' <span class="so-badge imported_map">NPC</span>' : ''}</td>`
           + `<td>${esc(actors || '—')}</td>`
           + `<td>${esc(sc)}</td>`
@@ -2353,6 +2588,9 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     if (data.ok) { loadHistory(1); setStatus('hs-status', 'History log cleared.', 'ok'); }
   });
 
-  loadList(1);
+  loadGenModelChoices();
+  loadNpcProfiles();
+  loadTagBanks();
+  loadSpeakStyles();
 })();
 </script>

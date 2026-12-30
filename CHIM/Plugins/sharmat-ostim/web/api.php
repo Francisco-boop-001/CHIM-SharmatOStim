@@ -247,7 +247,7 @@ try {
     if ($action === 'export_customizations' && $method === 'GET') {
         $bundle = [
             'format' => 'sharmat-ostim-customizations',
-            'version' => '1.0.2',
+            'version' => '1.0.3',
             'exported_at' => gmdate('c'),
             'prompt_overrides' => $promptRegistry->getOverrides($context),
             'tuning_overrides' => $tuningStore->getOverrides($context),
@@ -280,7 +280,7 @@ try {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="sharmat-ostim-history.json"');
         header('Cache-Control: no-store');
-        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.2', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.3', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         return;
     }
 
