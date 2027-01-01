@@ -319,11 +319,7 @@ final class IntimacyMemory
                 $out[] = [$cid, $name];
             }
         }
-        foreach (is_array($payload['participants'] ?? null) ? $payload['participants'] : [] as $p) {
-            if (!is_string($p)) {
-                continue;
-            }
-            $name = trim($p);
+        foreach (SceneStateTracker::parseCsvOrArray($payload['participants'] ?? null) as $name) {
             $key = strtolower($name);
             if ($name !== '' && !isset($seen[$key])) {
                 $seen[$key] = true;

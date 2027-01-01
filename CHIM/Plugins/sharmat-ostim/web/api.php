@@ -247,7 +247,7 @@ try {
     if ($action === 'export_customizations' && $method === 'GET') {
         $bundle = [
             'format' => 'sharmat-ostim-customizations',
-            'version' => '1.0.3',
+            'version' => '1.0.4',
             'exported_at' => gmdate('c'),
             'prompt_overrides' => $promptRegistry->getOverrides($context),
             'tuning_overrides' => $tuningStore->getOverrides($context),
@@ -280,7 +280,7 @@ try {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="sharmat-ostim-history.json"');
         header('Cache-Control: no-store');
-        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.3', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.4', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         return;
     }
 
@@ -699,7 +699,7 @@ try {
                 $context->game()->startTurn(
                     $cid,
                     'You are aching from skooma withdrawal right now. Mutter a sharp, desperate craving line or hint at wanting a bottle.',
-                    ['length' => \Chim\Managers\PluginManager\Api\GameService::SHORT, 'max_words' => 28, 'rechat' => false],
+                    ['length' => \Chim\Managers\PluginManager\Api\GameService::SHORT, 'max_words' => 28],
                 );
                 $sent = true;
             } catch (Throwable) {

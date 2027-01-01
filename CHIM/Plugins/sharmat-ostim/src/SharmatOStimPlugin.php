@@ -933,7 +933,7 @@ final class SharmatOStimPlugin implements PluginInterface
      */
     public function onActionCompleted(PluginContext $context, ActionCompletedPayload $payload): ActionCompletedPayload
     {
-        if ($payload->action === 'SkoomaFx') {
+        if ($payload->action === 'SkoomaFx' || $payload->action === 'SyncExcitement') {
             return $payload;
         }
         if (!$context->setting('enabled') || !$payload->firstResult || $payload->actorCharacterId === null) {
@@ -1160,7 +1160,9 @@ final class SharmatOStimPlugin implements PluginInterface
     }
 
     /**
-     * Mirrors OStim and Fertility Mode lifecycle context events into saveStore().
+     * Fast synchronous mirror for live active_scenes state before CHIM resolves rid -> character_id.
+     * All character-ID-dependent work (memory, arousal, bargains, history, startTurn, Fertility)
+     * runs in onGameEventRecorded() once references are resolved.
      */
     public function onGameEventReceived(PluginContext $context, GameEventPayload $payload, int $nowUnix = 0): GameEventPayload
     {
@@ -1169,69 +1171,11 @@ final class SharmatOStimPlugin implements PluginInterface
             ? $payload->event['event_type']
             : $payload->type();
         match ($eventType) {
-            self::EVENT_SCENE_STARTED => (function () use ($context, $payload, $nowUnix): void {
-                $this->sceneTracker->recordSceneStarted($context, $payload->event, $nowUnix);
-                $this->intimacyMemory->recordSceneStarted($context, $payload->event, $nowUnix);
-                $this->bumpSceneStartArousal($context, $payload->event, $nowUnix);
-                $this->trackBargainForSceneEvent($context, $payload->event, started: true, nowUnix: $nowUnix);
-                $this->recordSceneHistory($context, 'scene_started', $payload->event, $nowUnix);
-                $this->dispatchExcitementSyncForEvent($context, $payload->event);
-                $this->maybeDispatchSceneStartTurn($context, $payload->event, $nowUnix);
-            })(),
-            self::EVENT_SCENE_CHANGED => (function () use ($context, $payload, $nowUnix): void {
-                $this->sceneTracker->recordSceneChanged($context, $payload->event, $nowUnix);
-                $this->intimacyMemory->recordSceneChanged($context, $payload->event, $nowUnix);
-                $this->bumpSceneChangedArousal($context, $payload->event, $nowUnix);
-                $this->recordSceneHistory($context, 'scene_changed', $payload->event, $nowUnix);
-                $this->maybeDispatchSceneChangeTurn($context, $payload->event, $nowUnix);
-            })(),
-            self::EVENT_SCENE_PULSE => (function () use ($context, $payload, $nowUnix): void {
-                $this->sceneTracker->recordScenePulse($context, $payload->event, $nowUnix);
-                $this->onScenePulse($context, $payload->event, $nowUnix);
-            })(),
-            self::EVENT_NPC_INVITE => (function () use ($context, $payload, $nowUnix): void {
-                $this->recordSceneHistory($context, 'npc_invite', $payload->event, $nowUnix);
-            })(),
-            self::EVENT_ACTOR_ORGASM => (function () use ($context, $payload, $nowUnix): void {
-                $this->intimacyMemory->recordOrgasm($context, $payload->event, $nowUnix);
-                $this->coolOrgasmArousal($context, $payload->event, $nowUnix);
-                $this->recordSceneHistory($context, 'actor_orgasm', $payload->event, $nowUnix);
-            })(),
-            self::EVENT_OCUM_EVENT => (function () use ($context, $payload, $nowUnix): void {
-                $this->sceneTracker->recordOCum($context, $payload->event, $nowUnix);
-                $this->intimacyMemory->recordOCum($context, $payload->event, $nowUnix);
-                $this->recordSceneHistory($context, 'ocum_event', $payload->event, $nowUnix);
-            })(),
-            self::EVENT_SCENE_ENDED => (function () use ($context, $payload, $nowUnix): void {
-                $evPayload = is_array($payload->event['payload'] ?? null) ? $payload->event['payload'] : [];
-                $sid = (string) ($evPayload['scene_id'] ?? '');
-                $names = is_array($evPayload['participants'] ?? null) ? $evPayload['participants'] : [];
-                $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $names) : ['summary' => ''];
-                $summary = (string) ($desc['summary'] ?? '');
-                $this->intimacyMemory->recordSceneEnded($context, $payload->event, $summary, $nowUnix);
-                $this->settleWorkersForSceneEnd($context, $payload->event, $nowUnix);
-                $this->recordSceneHistory($context, 'scene_ended', $payload->event, $nowUnix, $summary);
-                $this->sceneTracker->recordSceneEnded($context, $payload->event);
-                $bargainFiredIds = $this->trackBargainForSceneEvent($context, $payload->event, started: false, nowUnix: $nowUnix);
-                $this->maybeDispatchPillowTalkTurn($context, $payload->event, $summary, $bargainFiredIds, $nowUnix);
-            })(),
-            self::EVENT_FERTILITY_STATUS => $this->fertilityTracker->recordStatus($context, $payload->event, $nowUnix),
-            self::EVENT_FERTILITY_CONCEPTION => $this->fertilityTracker->recordConception($context, $payload->event, $nowUnix),
-            self::EVENT_FERTILITY_LABOR => $this->fertilityTracker->recordLabor($context, $payload->event, $nowUnix),
-            self::EVENT_FERTILITY_BABY_STRESS => $this->fertilityTracker->recordBabyStress($context, $payload->event, $nowUnix),
-            self::EVENT_FERTILITY_BABY_LOSS => $this->fertilityTracker->recordBabyLoss($context, $payload->event, $nowUnix),
-            self::EVENT_FERTILITY_TRAGEDY => $this->fertilityTracker->recordTragedy($context, $payload->event, $nowUnix),
-            'npc.action', 'player.action' => $this->handleSubstanceContextEvent(
-                $context,
-                $eventType,
-                is_array($payload->event['payload'] ?? null) ? $payload->event['payload'] : [],
-                is_array($payload->event['characters_present'] ?? null)
-                    ? $payload->event['characters_present']
-                    : (is_array($payload->event['characters'] ?? null) ? $payload->event['characters'] : []),
-                (int) ($payload->event['gamets'] ?? 0),
-                $nowUnix,
-                (string) ($payload->event['playthrough_id'] ?? ''),
-            ),
+            self::EVENT_SCENE_STARTED => $this->sceneTracker->recordSceneStarted($context, $payload->event, $nowUnix),
+            self::EVENT_SCENE_CHANGED => $this->sceneTracker->recordSceneChanged($context, $payload->event, $nowUnix),
+            self::EVENT_SCENE_PULSE => $this->sceneTracker->recordScenePulse($context, $payload->event, $nowUnix),
+            self::EVENT_OCUM_EVENT => $this->sceneTracker->recordOCum($context, $payload->event, $nowUnix),
+            self::EVENT_SCENE_ENDED => $this->sceneTracker->recordSceneEnded($context, $payload->event),
             default => null,
         };
 
@@ -1239,26 +1183,92 @@ final class SharmatOStimPlugin implements PluginInterface
     }
 
     /**
-     * Deferred handler for stored context events (catches consume_item, items_transferred,
-     * equipment_changed, and death/resurrection).
+     * Deferred handler for stored context events (after CHIM 4 resolves rid -> character_id + name).
+     * Drives OStim lifecycle side effects, proactive turns, Fertility tracking, and physical facts.
      */
     public function onGameEventRecorded(PluginContext $context, GameEventRecordedEvent $event, int $nowUnix = 0): void
     {
         if (!$context->setting('enabled')) {
             return;
         }
-        if ($event->eventType !== 'npc.action' && $event->eventType !== 'player.action') {
-            return;
-        }
-        $this->handleSubstanceContextEvent(
-            $context,
-            $event->eventType,
-            $event->payload,
-            $event->charactersPresent,
-            $event->gamets,
-            $nowUnix,
-            (string) ($event->playthroughId ?? ''),
-        );
+        $ev = [
+            'type' => 'context.event',
+            'event_type' => $event->eventType,
+            'playthrough_id' => $event->playthroughId,
+            'gamets' => $event->gamets,
+            'characters_present' => $event->charactersPresent,
+            'location_id' => $event->locationId,
+            'payload' => $event->payload,
+        ];
+        match ($event->eventType) {
+            self::EVENT_SCENE_STARTED => (function () use ($context, $ev, $nowUnix): void {
+                $this->sceneTracker->recordSceneStarted($context, $ev, $nowUnix);
+                $this->intimacyMemory->recordSceneStarted($context, $ev, $nowUnix);
+                $this->bumpSceneStartArousal($context, $ev, $nowUnix);
+                $this->trackBargainForSceneEvent($context, $ev, started: true, nowUnix: $nowUnix);
+                $this->recordSceneHistory($context, 'scene_started', $ev, $nowUnix);
+                $this->dispatchExcitementSyncForEvent($context, $ev);
+                $this->maybeDispatchSceneStartTurn($context, $ev, $nowUnix);
+            })(),
+            self::EVENT_SCENE_CHANGED => (function () use ($context, $ev, $nowUnix): void {
+                $this->sceneTracker->recordSceneChanged($context, $ev, $nowUnix);
+                $this->intimacyMemory->recordSceneChanged($context, $ev, $nowUnix);
+                $this->bumpSceneChangedArousal($context, $ev, $nowUnix);
+                $this->recordSceneHistory($context, 'scene_changed', $ev, $nowUnix);
+                $this->maybeDispatchSceneChangeTurn($context, $ev, $nowUnix);
+            })(),
+            self::EVENT_SCENE_PULSE => (function () use ($context, $ev, $nowUnix): void {
+                $this->sceneTracker->recordScenePulse($context, $ev, $nowUnix);
+                $this->onScenePulse($context, $ev, $nowUnix);
+            })(),
+            self::EVENT_NPC_INVITE => (function () use ($context, $ev, $nowUnix): void {
+                $this->recordSceneHistory($context, 'npc_invite', $ev, $nowUnix);
+            })(),
+            self::EVENT_ACTOR_ORGASM => (function () use ($context, $ev, $nowUnix): void {
+                $this->intimacyMemory->recordOrgasm($context, $ev, $nowUnix);
+                $this->coolOrgasmArousal($context, $ev, $nowUnix);
+                $this->recordSceneHistory($context, 'actor_orgasm', $ev, $nowUnix);
+            })(),
+            self::EVENT_OCUM_EVENT => (function () use ($context, $ev, $nowUnix): void {
+                $this->sceneTracker->recordOCum($context, $ev, $nowUnix);
+                $this->intimacyMemory->recordOCum($context, $ev, $nowUnix);
+                $this->recordSceneHistory($context, 'ocum_event', $ev, $nowUnix);
+            })(),
+            self::EVENT_SCENE_ENDED => (function () use ($context, $ev, $nowUnix): void {
+                $evPayload = is_array($ev['payload'] ?? null) ? $ev['payload'] : [];
+                $tid = (int) ($evPayload['thread_id'] ?? 0);
+                if ($this->sceneTracker->shouldSkipDuplicateSceneEnd($context, $tid, $nowUnix)) {
+                    return;
+                }
+                $this->sceneTracker->markSceneEndedAt($context, $tid, $nowUnix);
+                $sid = (string) ($evPayload['scene_id'] ?? '');
+                $names = SceneStateTracker::parseCsvOrArray($evPayload['participants'] ?? null);
+                $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $names) : ['summary' => ''];
+                $summary = (string) ($desc['summary'] ?? '');
+                $this->intimacyMemory->recordSceneEnded($context, $ev, $summary, $nowUnix);
+                $this->settleWorkersForSceneEnd($context, $ev, $nowUnix);
+                $this->recordSceneHistory($context, 'scene_ended', $ev, $nowUnix, $summary);
+                $this->sceneTracker->recordSceneEnded($context, $ev);
+                $bargainFiredIds = $this->trackBargainForSceneEvent($context, $ev, started: false, nowUnix: $nowUnix);
+                $this->maybeDispatchPillowTalkTurn($context, $ev, $summary, $bargainFiredIds, $nowUnix);
+            })(),
+            self::EVENT_FERTILITY_STATUS => $this->fertilityTracker->recordStatus($context, $ev, $nowUnix),
+            self::EVENT_FERTILITY_CONCEPTION => $this->fertilityTracker->recordConception($context, $ev, $nowUnix),
+            self::EVENT_FERTILITY_LABOR => $this->fertilityTracker->recordLabor($context, $ev, $nowUnix),
+            self::EVENT_FERTILITY_BABY_STRESS => $this->fertilityTracker->recordBabyStress($context, $ev, $nowUnix),
+            self::EVENT_FERTILITY_BABY_LOSS => $this->fertilityTracker->recordBabyLoss($context, $ev, $nowUnix),
+            self::EVENT_FERTILITY_TRAGEDY => $this->fertilityTracker->recordTragedy($context, $ev, $nowUnix),
+            'npc.action', 'player.action' => $this->handleSubstanceContextEvent(
+                $context,
+                $event->eventType,
+                $event->payload,
+                $event->charactersPresent,
+                $event->gamets,
+                $nowUnix,
+                (string) ($event->playthroughId ?? ''),
+            ),
+            default => null,
+        };
     }
 
     /**
@@ -1379,15 +1389,15 @@ final class SharmatOStimPlugin implements PluginInterface
             return false;
         }
         try {
-            $maxWords = max(8, min(120, $this->tuningStore->getInt($context, 'max_words_skooma_bark', 28)));
+            $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_skooma_bark', 28)));
             $context->game()->startTurn($characterId, $instruction, [
                 'length' => GameService::SHORT,
                 'max_words' => $maxWords,
-                'rechat' => false,
             ]);
             $this->skoomaTracker->markBark($context, $characterId, $nowUnix);
             return true;
-        } catch (Throwable) {
+        } catch (Throwable $e) {
+            $this->logStartTurnFailure($context, 'skooma_bark', $characterId, $e);
             return false;
         }
     }
@@ -1555,7 +1565,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $registrar->route('GET', 'customizations/export', function () use ($context): ApiResponse {
             return new ApiResponse(200, [
                 'ok' => true,
-                'version' => '1.0.3',
+                'version' => '1.0.4',
                 'exported_at' => gmdate('c'),
                 'prompt_overrides' => $this->promptRegistry->getOverrides($context),
                 'tuning_overrides' => $this->tuningStore->getOverrides($context),
@@ -1764,8 +1774,8 @@ final class SharmatOStimPlugin implements PluginInterface
                 $actors[] = (string) $entry['name'];
             }
         }
-        if ($actors === [] && is_array($evPayload['participants'] ?? null)) {
-            $actors = array_map('strval', $evPayload['participants']);
+        if ($actors === []) {
+            $actors = SceneStateTracker::parseCsvOrArray($evPayload['participants'] ?? null);
         }
         $summary = $summaryOverride !== '' ? $summaryOverride : (string) ($evPayload['text'] ?? '');
         $this->historyLog->record($context, [
@@ -1834,7 +1844,7 @@ final class SharmatOStimPlugin implements PluginInterface
             return;
         }
         $cooldown = max(15, min(180, $this->tuningStore->getInt($context, 'mid_scene_beat_cooldown_sec', 35)));
-        $mouthBusy = array_map('strtolower', array_map('strval', is_array($evPayload['mouth_busy_names'] ?? null) ? $evPayload['mouth_busy_names'] : []));
+        $mouthBusy = SceneStateTracker::extractLowerList($evPayload['mouth_busy_names'] ?? []);
         $sceneLabel = trim((string) ($evPayload['scene_name'] ?? 'the scene'));
         $promptKey = $excAvg >= 75 ? 'scene_mid_beat_high' : ($excAvg >= 40 ? 'scene_mid_beat_mid' : 'scene_mid_beat_low');
         $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_mid_scene', 18)));
@@ -1857,11 +1867,11 @@ final class SharmatOStimPlugin implements PluginInterface
                 $context->game()->startTurn($cid, $inst, [
                     'length' => GameService::SHORT,
                     'max_words' => $maxWords,
-                    'rechat' => false,
                 ]);
                 $this->sceneTracker->markMidSceneBeat($context, $cid, $nowUnix);
                 return;
-            } catch (Throwable) {
+            } catch (Throwable $e) {
+                $this->logStartTurnFailure($context, 'scene_pulse', $cid, $e);
                 return;
             }
         }
@@ -1885,7 +1895,7 @@ final class SharmatOStimPlugin implements PluginInterface
         if (!$wantConsent && !$wantOpener) {
             return;
         }
-        $mouthBusy = array_map('strtolower', array_map('strval', is_array($evPayload['mouth_busy_names'] ?? null) ? $evPayload['mouth_busy_names'] : []));
+        $mouthBusy = SceneStateTracker::extractLowerList($evPayload['mouth_busy_names'] ?? []);
         $sceneLabel = trim((string) ($evPayload['scene_name'] ?? 'an intimate scene'));
         $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_scene_start', 24)));
 
@@ -1902,11 +1912,12 @@ final class SharmatOStimPlugin implements PluginInterface
                 $context->game()->startTurn($cid, $inst, [
                     'length' => GameService::SHORT,
                     'max_words' => $maxWords,
-                    'rechat' => false,
                 ]);
                 $this->sceneTracker->markMidSceneBeat($context, $cid, $nowUnix);
+                $this->sceneTracker->markSceneTurn($context, $cid, $nowUnix);
                 return;
-            } catch (Throwable) {
+            } catch (Throwable $e) {
+                $this->logStartTurnFailure($context, 'scene_started', $cid, $e);
                 return;
             }
         }
@@ -1999,11 +2010,11 @@ final class SharmatOStimPlugin implements PluginInterface
         $sid = trim((string) ($evPayload['scene_id'] ?? ''));
         $sname = trim((string) ($evPayload['scene_name'] ?? $sid));
         $tags = trim((string) ($evPayload['tags'] ?? ''));
-        $participants = is_array($evPayload['participants'] ?? null) ? $evPayload['participants'] : [];
-        $mouthBusy = array_map('strtolower', array_map('strval', is_array($evPayload['mouth_busy_names'] ?? null) ? $evPayload['mouth_busy_names'] : []));
+        $participants = SceneStateTracker::parseCsvOrArray($evPayload['participants'] ?? null);
+        $mouthBusy = SceneStateTracker::extractLowerList($evPayload['mouth_busy_names'] ?? []);
 
         $desc = $sid !== '' ? $this->sceneCatalog->describeForPrompt($context, $sid, $participants, $sname, $tags) : ['summary' => ''];
-        $sceneDesc = trim((string) ($desc['summary'] ?? '')) !== '' ? trim((string) $desc['summary']) : $sname;
+        $sceneDesc = trim((string) ($desc['summary'] ?? '')) !== '' ? trim((string) ($desc['summary'] ?? '')) : $sname;
 
         foreach ($this->nonPlayerEntries($event) as [$cid, $nm]) {
             if ($cid <= 0) {
@@ -2027,15 +2038,15 @@ final class SharmatOStimPlugin implements PluginInterface
             }
             $parts[] = "Profanity level: {$profanity}.";
             try {
-                $maxWords = max(8, min(120, $this->tuningStore->getInt($context, 'max_words_scene_change', 24)));
+                $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_scene_change', 24)));
                 $context->game()->startTurn($cid, implode(' ', $parts), [
                     'length' => GameService::SHORT,
                     'max_words' => $maxWords,
-                    'rechat' => false,
                 ]);
                 $this->sceneTracker->markSceneTurn($context, $cid, $nowUnix);
                 return; // One speaker per position change to avoid talking over each other.
-            } catch (Throwable) {
+            } catch (Throwable $e) {
+                $this->logStartTurnFailure($context, 'scene_changed', $cid, $e);
                 return;
             }
         }
@@ -2085,16 +2096,25 @@ final class SharmatOStimPlugin implements PluginInterface
                 $parts[] = trim((string) $profile['afterglow_style']);
             }
             try {
-                $maxWords = max(8, min(120, $this->tuningStore->getInt($context, 'max_words_pillow_talk', 28)));
+                $maxWords = max(8, min(TurnRequestedPayload::MAX_WORDS, $this->tuningStore->getInt($context, 'max_words_pillow_talk', 28)));
                 $context->game()->startTurn($cid, implode(' ', $parts), [
                     'length' => GameService::SHORT,
                     'max_words' => $maxWords,
-                    'rechat' => false,
                 ]);
                 return; // One pillow-talk opener per ending thread.
-            } catch (Throwable) {
+            } catch (Throwable $e) {
+                $this->logStartTurnFailure($context, 'pillow_talk', $cid, $e);
                 return;
             }
+        }
+    }
+
+    private function logStartTurnFailure(PluginContext $context, string $label, int $characterId, Throwable $e): void
+    {
+        try {
+            $context->log(1, sprintf('[sharmat-ostim] startTurn failed (%s, cid=%d): %s', $label, $characterId, $e->getMessage()));
+        } catch (Throwable) {
+            // Never let logging break lifecycle hooks.
         }
     }
 

@@ -6,9 +6,25 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v1.0.3 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.3).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.3/Chim4SharmatOStim-v1.0.3.zip). Static checks, browser visual inspection, Caprica bytecode verification, and **545 unit tests** pass.
+**Release: [v1.0.4 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.4).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.4/Chim4SharmatOStim-v1.0.4.zip). Static checks, Caprica bytecode verification, and **559 unit tests** pass.
 
-*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.3` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.4` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+
+## What is new in v1.0.4
+
+- **Fixes Silent Proactive Scene Turns (`startTurn()` Contract):**
+  - Removed `'rechat' => false` from all **6** `GameService::SHORT` `startTurn()` calls (`dispatchCravingBark`, `onScenePulse`, `maybeDispatchSceneStartTurn`, `maybeDispatchSceneChangeTurn`, `maybeDispatchPillowTalkTurn`, and `web/api.php` `test_bark`), which CHIM 4's `HostGameService::startTurn()` strictly rejects with `InvalidArgumentException`.
+  - Clamped all `startTurn()` `max_words` caps to CHIM 4's limit (`60`, previously `120` in 3 spots) and added warning logs on caught `startTurn()` failures instead of silently swallowing them.
+- **Moves Resolved-Actor Lifecycle Work to `game.event.recorded`:**
+  - `onGameEventReceived()` now only mirrors fast `active_scenes` state before CHIM resolves `rid` → `character_id` + `name`.
+  - All resolved-actor logic (proactive turns, `SyncExcitement`, arousal, intimacy memory, worker settlement, Skooma bargains, Fertility tracking, and `npc.action`/`player.action` physical facts) now runs once in `onGameEventRecorded()`, eliminating empty `nonPlayerEntries()` and `player.action` double-execution.
+- **CSV Parsing, Internal Action Guard & Dual-Event Dedup (Updated `.pex`):**
+  - Switched remaining `is_array()` checks on `participants` and `mouth_busy_names` in `SharmatOStimPlugin.php` and `IntimacyMemory.php` to `SceneStateTracker::parseCsvOrArray()` / `extractLowerList()`.
+  - Exempted internal `SyncExcitement` from failed-action NPC speech follow-ups in `onActionCompleted()`, coordinated `scene_started` + `scene_changed` cooldowns, and added 5-second per-thread `scene_ended` dedup in `SceneStateTracker`.
+  - Updated `CHIM_SharmatOStimQuest.psc` with mid-save-safe `_threadLastEndedAt[8]` dedup + pre-latent flag clearing in `HandleThreadEnd()` (stops duplicate `scene_ended` from `ostim_thread_end` + `ostim_end`) and early `Return` in `HandleSceneChanged()` after `EmitSceneStarted()`.
+- **Hardened Unit Tests (`559/559` PASS):**
+  - `FakeGameService` now enforces CHIM 4's real `HostGameService` `startTurn()` / `runAction()` contract, with 14 new `v1.0.4` regression tests covering raw `rid`-only → resolved two-stage delivery, CSV `mouth_busy_names` skipping, duplicate `scene_ended` suppression, and `SyncExcitement` guarding.
+- **No ESP changes from `v0.1.0`.**
 
 ## What is new in v1.0.3
 
@@ -167,16 +183,16 @@ Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin 
 
 ## Install / upgrade
 
-1. Download **Chim4SharmatOStim-v1.0.3.zip** from the release above and install it as one mod in MO2 or Vortex (replacing earlier versions).
+1. Download **Chim4SharmatOStim-v1.0.4.zip** from the release above and install it as one mod in MO2 or Vortex (replacing earlier versions).
 2. Keep `CHIM_SharmatOStim.esp` enabled (unchanged, `Skyrim.esm` sole master).
-3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`1.0.3`). Your existing OStim scenes, Fertility state, Intimacy Profiles, Skooma state, and customization presets stay intact.
+3. Launch Skyrim — `chim.dll` auto-syncs `CHIM/Plugins/sharmat-ostim/` (`1.0.4`). Your existing OStim scenes, Fertility state, Intimacy Profiles, Skooma state, and customization presets stay intact.
 4. Open **Server Plugins → ShARMAT OStim Bridge → Open** to use the PrismaUI-first 7-tab interface (defaults to **NPC Profiles** and **`PrismaUI`** scale; toggle **`Standard`** anytime).
 
 Do **not** add `CHIM_API.pex` — CHIM 4 ships its own copy. No third-party scene prose or drug prompts are bundled.
 
 ## Verification status
 
-Offline checks passed for `v1.0.3`: `php -l` (`0` errors across `26` plugin files + test runner), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, `31` files, `1,104,797` bytes, `folder_hash` `98e1c3498ffd15accc83b9e56b2ccfa7e50896c09982fbdd4012cf9392c7c751`), **`545/545` PHP unit tests**, browser visual inspection (`1280×800` and `860×800`, zero console errors, no double scrollbar), unchanged `CHIM_SharmatOStim.esp` (`v0.1.0`) and `v1.0.2` Papyrus `.pex` scripts (Caprica `0` errors / `0` warnings, `verify_pex_bytecode.py v1.0.2` PASSED), and package hygiene/privacy audit (`SHA256SUMS.txt` `0` mismatches).
+Offline checks passed for `v1.0.4`: `php -l` (`27/27` clean), `node --check` on embedded JS in `web/index.php` and `web/npc.php`, `plugins.php pack` (`warnings: []`, `31` files, `1,109,375` bytes, `folder_hash` `551e0594627d2d59e6fcc45a2cc3cf8bb15d8e910cfe2ea40da2c88880b41963`), **`559/559` PHP unit tests** (strict `HostGameService` validation + two-stage `received` → `recorded`), updated `v1.0.4` Papyrus `.pex` scripts (Caprica `0` errors / `0` warnings in `768 ms`, `verify_pex_bytecode.py v1.0.4` PASSED: `0` `CAST <array> None`, `26/26` ModEvents, `13/13` context event types / `14` `SendContextEvent` call sites, `0` `AIAgent*` refs), unchanged `CHIM_SharmatOStim.esp` (`v0.1.0`), and package hygiene/privacy audit (`SHA256SUMS.txt` `0` mismatches).
 
 Live Skyrim SE + CHIM 4.0.3 / PrismaUI verification is still ahead.
 

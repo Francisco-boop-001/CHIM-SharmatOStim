@@ -19,9 +19,13 @@ final class SceneStateTracker
     public const ORGASM_TIMESTAMPS_KEY = 'orgasm_turn_timestamps';
     public const SCENE_TURN_TIMESTAMPS_KEY = 'scene_turn_timestamps';
     public const MID_BEAT_TIMESTAMPS_KEY = 'mid_beat_turn_timestamps';
+    public const SCENE_END_TIMESTAMPS_KEY = 'scene_end_timestamps';
 
     /** @var array<string, int> */
     private array $memoryMidBeatTimes = [];
+
+    /** @var array<string, int> */
+    private array $memorySceneEndTimes = [];
 
     /** @var array<string, array<string, mixed>> Fallback in-memory mirror when no save is loaded in tests. */
     private array $memoryScenes = [];
@@ -60,6 +64,7 @@ final class SceneStateTracker
             'updated_at' => $nowUnix > 0 ? $nowUnix : time(),
         ];
         $this->writeScenes($context, $scenes);
+        $this->clearSceneEndedAt($context, (int) ($payload['thread_id'] ?? 0));
     }
 
     /**
@@ -143,11 +148,13 @@ final class SceneStateTracker
         $this->memoryOrgasmTimes = [];
         $this->memorySceneTurnTimes = [];
         $this->memoryMidBeatTimes = [];
+        $this->memorySceneEndTimes = [];
         try {
             $context->saveStore()->set(self::ACTIVE_SCENES_KEY, []);
             $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, []);
             $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, []);
             $context->saveStore()->set(self::MID_BEAT_TIMESTAMPS_KEY, []);
+            $context->saveStore()->set(self::SCENE_END_TIMESTAMPS_KEY, []);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -407,9 +414,75 @@ final class SceneStateTracker
     }
 
     /**
+     * Returns true when a duplicate scene_ended event for this thread arrived inside the dedup window.
+     */
+    public function shouldSkipDuplicateSceneEnd(PluginContext $context, int $threadId, int $nowUnix = 0, int $windowSec = 5): bool
+    {
+        if ($windowSec <= 0) {
+            return false;
+        }
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->readSceneEndTimes($context);
+        $last = (int) ($times[(string) $threadId] ?? 0);
+        return $last > 0 && ($now - $last) >= 0 && ($now - $last) < $windowSec;
+    }
+
+    public function markSceneEndedAt(PluginContext $context, int $threadId, int $nowUnix = 0): void
+    {
+        $now = $nowUnix > 0 ? $nowUnix : time();
+        $times = $this->readSceneEndTimes($context);
+        $times[(string) $threadId] = $now;
+        $this->writeSceneEndTimes($context, $times);
+    }
+
+    private function clearSceneEndedAt(PluginContext $context, int $threadId): void
+    {
+        $times = $this->readSceneEndTimes($context);
+        $key = (string) $threadId;
+        if (!array_key_exists($key, $times)) {
+            return;
+        }
+        unset($times[$key]);
+        $this->writeSceneEndTimes($context, $times);
+    }
+
+    /**
+     * Parses a CSV string or list of strings into trimmed, non-empty, unique display names.
+     *
      * @return list<string>
      */
-    private static function extractLowerList(mixed $raw): array
+    public static function parseCsvOrArray(mixed $raw): array
+    {
+        $out = [];
+        $seen = [];
+        if (is_array($raw)) {
+            foreach ($raw as $item) {
+                if (is_string($item)) {
+                    $trimmed = trim($item);
+                    $lower = strtolower($trimmed);
+                    if ($trimmed !== '' && !isset($seen[$lower])) {
+                        $seen[$lower] = true;
+                        $out[] = $trimmed;
+                    }
+                }
+            }
+        } elseif (is_string($raw) && trim($raw) !== '') {
+            foreach (explode(',', $raw) as $part) {
+                $trimmed = trim($part);
+                $lower = strtolower($trimmed);
+                if ($trimmed !== '' && !isset($seen[$lower])) {
+                    $seen[$lower] = true;
+                    $out[] = $trimmed;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function extractLowerList(mixed $raw): array
     {
         $out = [];
         if (is_array($raw)) {
@@ -532,6 +605,41 @@ final class SceneStateTracker
         $this->memorySceneTurnTimes = $times;
         try {
             $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, $times);
+        } catch (Throwable) {
+            // No active save yet.
+        }
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private function readSceneEndTimes(PluginContext $context): array
+    {
+        try {
+            $value = $context->saveStore()->get(self::SCENE_END_TIMESTAMPS_KEY, []);
+            if (!is_array($value)) {
+                return [];
+            }
+            $out = [];
+            foreach ($value as $k => $v) {
+                if (is_numeric($v)) {
+                    $out[(string) $k] = (int) $v;
+                }
+            }
+            return $out;
+        } catch (Throwable) {
+            return $this->memorySceneEndTimes;
+        }
+    }
+
+    /**
+     * @param array<string, int> $times
+     */
+    private function writeSceneEndTimes(PluginContext $context, array $times): void
+    {
+        $this->memorySceneEndTimes = $times;
+        try {
+            $context->saveStore()->set(self::SCENE_END_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // No active save yet.
         }

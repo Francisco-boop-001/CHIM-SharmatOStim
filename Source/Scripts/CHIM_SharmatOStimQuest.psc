@@ -11,6 +11,7 @@ Bool[] _threadStartEmitted
 Int[] _threadIds
 String[] _threadScenes
 Float[] _threadLastChangeSent
+Float[] _threadLastEndedAt
 Actor[] _threadActors
 
 ; --- Fixed-size manual undress tracking (8 actors x 16 armor slots = 128) ---
@@ -171,6 +172,15 @@ Function EnsureArrays()
     If _sapCollapsedActors.Length != 8
         _sapCollapsedActors = new Actor[8]
     EndIf
+    ; Safe mid-save upgrade guard for v1.0.4 scene_ended duplicate suppression.
+    If _threadLastEndedAt.Length != 8
+        _threadLastEndedAt = new Float[8]
+        Int le = 0
+        While le < 8
+            _threadLastEndedAt[le] = 0.0
+            le += 1
+        EndWhile
+    EndIf
 EndFunction
 
 Event OnInit()
@@ -271,6 +281,7 @@ Function OnGameLoadedReset()
         _threadIds[i] = -1
         _threadScenes[i] = ""
         _threadLastChangeSent[i] = 0.0
+        _threadLastEndedAt[i] = 0.0
         _orgasmActors[i] = None
         _orgasmLastTimes[i] = 0.0
         _fertTurnActors[i] = None
@@ -371,6 +382,9 @@ Function RegisterLaunchedThread(Int tid, Actor[] roster, String sceneId)
     _threadScenes[slot] = sceneId
     _threadHotkeyOriginated[slot] = False
     _threadStartedAt[slot] = Utility.GetCurrentRealTime()
+    If tid >= 0 && tid < 8
+        _threadLastEndedAt[tid] = 0.0
+    EndIf
     StashActorsInSlot(slot, clean)
     ApplySceneLocks(clean, sceneId)
 
@@ -414,6 +428,9 @@ Function HandleThreadStart(Int tid, String jsonStr)
     _threadActive[slot] = True
     _threadIds[slot] = tid
     _threadScenes[slot] = sceneId
+    If tid >= 0 && tid < 8
+        _threadLastEndedAt[tid] = 0.0
+    EndIf
     StashActorsInSlot(slot, clean)
     ApplySceneLocks(clean, sceneId)
 
@@ -518,7 +535,9 @@ Function HandleSceneChanged(Int tid, String sceneId)
 
     If !_threadStartEmitted[slot]
         _threadStartEmitted[slot] = True
+        _threadLastChangeSent[slot] = Utility.GetCurrentRealTime()
         EmitSceneStarted(tid, clean, sceneId)
+        Return
     EndIf
 
     ; Throttle context event emission so rapid animation cycling does not spam prompts/DB.
@@ -651,9 +670,20 @@ EndFunction
 Function HandleThreadEnd(Int tid, String jsonStr)
     EnsureArrays()
     Int slot = FindThreadSlot(tid)
+    Float now = Utility.GetCurrentRealTime()
     ; Avoid duplicate scene_ended events when both ostim_end and ostim_thread_end fire for thread 0.
     If slot >= 0 && !_threadActive[slot]
         Return
+    EndIf
+    If tid >= 0 && tid < 8 && _threadLastEndedAt[tid] > 0.0 && (now - _threadLastEndedAt[tid]) < 4.0
+        Return
+    EndIf
+    ; Record end timestamp and clear active flag BEFORE any latent calls to close re-entrancy windows.
+    If tid >= 0 && tid < 8
+        _threadLastEndedAt[tid] = now
+    EndIf
+    If slot >= 0
+        _threadActive[slot] = False
     EndIf
 
     ; Prefer actors cached at scene_started/scene_changed before OStim tears down the thread.
