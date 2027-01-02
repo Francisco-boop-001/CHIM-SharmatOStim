@@ -39,6 +39,11 @@ Actor[] _excActors
 Float[] _excOrigMults
 Actor[] _sapCollapsedActors
 
+; --- v1.1.0 CBPC cooldown & DDI gag mouth-busy tracking ---
+Actor[] _cbpcActors
+Float[] _cbpcLastTimes
+Actor[] _ddiGagActors
+
 ; --- Pending confirmation queue (4 slots) ---
 Bool[] _confirmActive
 String[] _confirmTokens
@@ -181,6 +186,19 @@ Function EnsureArrays()
             le += 1
         EndWhile
     EndIf
+    ; Safe mid-save upgrade guard for v1.1.0 CBPC & DDI arrays.
+    If _cbpcActors.Length != 8 || _cbpcLastTimes.Length != 8
+        _cbpcActors = new Actor[8]
+        _cbpcLastTimes = new Float[8]
+        Int cb = 0
+        While cb < 8
+            _cbpcLastTimes[cb] = 0.0
+            cb += 1
+        EndWhile
+    EndIf
+    If _ddiGagActors.Length != 8
+        _ddiGagActors = new Actor[8]
+    EndIf
 EndFunction
 
 Event OnInit()
@@ -253,7 +271,28 @@ Function RegisterAllEvents()
     UnregisterForModEvent("ostim_npc_invite")
     RegisterForModEvent("ostim_npc_invite", "OnOStimNpcInvite")
 
-    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode + OCum + NpcInvite).")
+    ; CBPC physics collisions (v1.1.0, zero JContainers dependency)
+    UnregisterForModEvent("CBPCPlayerCollisionWithFemaleEvent")
+    UnregisterForModEvent("CBPCPlayerCollisionWithMaleEvent")
+    UnregisterForModEvent("CBPCPlayerGenitalCollisionWithFemaleEvent")
+    UnregisterForModEvent("CBPCPlayerGenitalCollisionWithMaleEvent")
+    RegisterForModEvent("CBPCPlayerCollisionWithFemaleEvent", "OnCbpcCollision")
+    RegisterForModEvent("CBPCPlayerCollisionWithMaleEvent", "OnCbpcCollision")
+    RegisterForModEvent("CBPCPlayerGenitalCollisionWithFemaleEvent", "OnCbpcGenitalCollision")
+    RegisterForModEvent("CBPCPlayerGenitalCollisionWithMaleEvent", "OnCbpcGenitalCollision")
+
+    ; Devious Devices Integration soft-hook (v1.1.0)
+    UnregisterForModEvent("DDI_DeviceEquipped")
+    UnregisterForModEvent("DDI_DeviceRemoved")
+    RegisterForModEvent("DDI_DeviceEquipped", "OnDdiDeviceEquipped")
+    RegisterForModEvent("DDI_DeviceRemoved", "OnDdiDeviceRemoved")
+
+    ; Acheron defeat soft-hook (v1.1.0)
+    If Game.GetModByName("Acheron.esm") != 255 || Game.GetModByName("Acheron.esp") != 255
+        Acheron.RegisterForActorDefeated(Self)
+    EndIf
+
+    Debug.Trace("[CHIM-SharmatOStim] Mod events registered (OStim + Fertility Mode + OCum + NpcInvite + CBPC + DDI + Acheron).")
 EndFunction
 
 Function OnGameLoadedReset()
@@ -345,8 +384,23 @@ Function OnGameLoadedReset()
         i += 1
     EndWhile
 
+    i = 0
+    While i < 8
+        _cbpcActors[i] = None
+        _cbpcLastTimes[i] = 0.0
+        Actor gagA = _ddiGagActors[i]
+        If gagA != None
+            If gagA != Game.GetPlayer()
+                CHIM_API.SetMouthBusy(gagA, False)
+            EndIf
+            _ddiGagActors[i] = None
+        EndIf
+        i += 1
+    EndWhile
+
     CHIM_API.ClearActorStateForAll("sharmat-ostim.in_scene")
     CHIM_API.ClearActorStateForAll("sharmat-ostim.sap_collapsed")
+    CHIM_API.ClearActorStateForAll("sharmat-ostim.ddi_devices")
     RegisterAllEvents()
     Debug.Trace("[CHIM-SharmatOStim] OnGameLoadedReset complete.")
 EndFunction
@@ -365,6 +419,9 @@ Function RegisterLaunchedThread(Int tid, Actor[] roster, String sceneId)
     EndIf
 
     Actor[] clean = CompactActors(roster, 5)
+    If clean.Length < 1 || clean[0] == None
+        Return
+    EndIf
     Int slot = EnsureThreadSlot(tid)
     If !_threadActive[slot] || _threadIds[slot] != tid
         _threadStartEmitted[slot] = False
@@ -425,6 +482,9 @@ Function HandleThreadStart(Int tid, String jsonStr)
     EndIf
 
     Actor[] clean = CompactActors(actors, 5)
+    If clean.Length < 1 || clean[0] == None
+        Return
+    EndIf
     _threadActive[slot] = True
     _threadIds[slot] = tid
     _threadScenes[slot] = sceneId
@@ -448,11 +508,13 @@ Function ApplySceneLocks(Actor[] clean, String sceneId)
     Int i = 0
     While i < clean.Length
         Actor a = clean[i]
-        If a != Game.GetPlayer()
-            CHIM_API.SetAnimationBusy(a, True)
-            CHIM_API.SetMouthBusy(a, IsActorMouthBusyInScene(a, sceneId, i))
+        If a != None
+            If a != Game.GetPlayer()
+                CHIM_API.SetAnimationBusy(a, True)
+                CHIM_API.SetMouthBusy(a, IsActorMouthBusyInScene(a, sceneId, i))
+            EndIf
+            CHIM_API.SetActorState(a, "sharmat-ostim.in_scene", summary, 0)
         EndIf
-        CHIM_API.SetActorState(a, "sharmat-ostim.in_scene", summary, 0)
         i += 1
     EndWhile
 EndFunction
@@ -461,7 +523,7 @@ Function EmitSceneStarted(Int tid, Actor[] clean, String sceneId)
     String sceneName = SafeSceneName(sceneId)
     String tagsCsv = SafeSceneTagsCsv(sceneId)
     String[] roles = BuildParticipantRoles(clean.Length)
-    If clean.Length != roles.Length || clean.Length < 1
+    If clean.Length != roles.Length || clean.Length < 1 || clean[0] == None
         Debug.Trace("[CHIM-SharmatOStim] Skipped scene_started: actors=" + clean.Length + " roles=" + roles.Length)
         Return
     EndIf
@@ -519,6 +581,9 @@ Function HandleSceneChanged(Int tid, String sceneId)
     EndIf
 
     Actor[] clean = CompactActors(actors, 5)
+    If clean.Length < 1 || clean[0] == None
+        Return
+    EndIf
     Int slot = EnsureThreadSlot(tid)
     If !_threadActive[slot] || _threadIds[slot] != tid
         _threadStartEmitted[slot] = False
@@ -553,7 +618,7 @@ Function HandleSceneChanged(Int tid, String sceneId)
     String sceneName = SafeSceneName(sceneId)
     String tagsCsv = SafeSceneTagsCsv(sceneId)
     String[] roles = BuildParticipantRoles(clean.Length)
-    If clean.Length != roles.Length || clean.Length < 1
+    If clean.Length != roles.Length || clean.Length < 1 || clean[0] == None
         Debug.Trace("[CHIM-SharmatOStim] Skipped scene_changed: actors=" + clean.Length + " roles=" + roles.Length)
         Return
     EndIf
@@ -716,18 +781,20 @@ Function HandleThreadEnd(Int tid, String jsonStr)
     EndIf
 
     Actor[] clean = CompactActors(actors, 5)
-    If clean.Length < 1
+    If clean.Length < 1 || clean[0] == None
         Return
     EndIf
     Int i = 0
     While i < clean.Length
         Actor a = clean[i]
-        RestoreExcitementMultiplier(a)
-        If a != Game.GetPlayer()
-            CHIM_API.SetMouthBusy(a, False)
-            CHIM_API.SetAnimationBusy(a, False)
+        If a != None
+            RestoreExcitementMultiplier(a)
+            If a != Game.GetPlayer()
+                CHIM_API.SetMouthBusy(a, False)
+                CHIM_API.SetAnimationBusy(a, False)
+            EndIf
+            CHIM_API.ClearActorState(a, "sharmat-ostim.in_scene")
         EndIf
-        CHIM_API.ClearActorState(a, "sharmat-ostim.in_scene")
         i += 1
     EndWhile
 
@@ -988,28 +1055,30 @@ EndFunction
 
 Actor[] Function ReadSlotActors(Int slot)
     Int baseIdx = slot * 5
-    Int count = 0
-    Int i = 0
-    While i < 5
-        If _threadActors[baseIdx + i] != None
-            count += 1
-        EndIf
-        i += 1
-    EndWhile
-    If count == 0
+    Actor a0 = _threadActors[baseIdx]
+    Actor a1 = _threadActors[baseIdx + 1]
+    Actor a2 = _threadActors[baseIdx + 2]
+    Actor a3 = _threadActors[baseIdx + 3]
+    Actor a4 = _threadActors[baseIdx + 4]
+    If !IsValidParticipant(a0)
+        a0 = None
+    EndIf
+    If !IsValidParticipant(a1)
+        a1 = None
+    EndIf
+    If !IsValidParticipant(a2)
+        a2 = None
+    EndIf
+    If !IsValidParticipant(a3)
+        a3 = None
+    EndIf
+    If !IsValidParticipant(a4)
+        a4 = None
+    EndIf
+    If a0 == None && a1 == None && a2 == None && a3 == None && a4 == None
         Return OActorUtil.EmptyArray()
     EndIf
-    Actor[] out = OActorUtil.CreateArray(count)
-    Int dst = 0
-    i = 0
-    While i < 5
-        If _threadActors[baseIdx + i] != None
-            out[dst] = _threadActors[baseIdx + i]
-            dst += 1
-        EndIf
-        i += 1
-    EndWhile
-    Return out
+    Return OActorUtil.ToArray(a0, a1, a2, a3, a4)
 EndFunction
 
 Actor[] Function ResolveActors(String jsonStr, Int tid)
@@ -1070,25 +1139,39 @@ Int Function CountValidActors(Actor[] actors)
 EndFunction
 
 Actor[] Function CompactActors(Actor[] actors, Int maxCount)
+    Actor a0 = None
+    Actor a1 = None
+    Actor a2 = None
+    Actor a3 = None
+    Actor a4 = None
     Int count = 0
+    Int limit = maxCount
+    If limit > 5
+        limit = 5
+    EndIf
     Int i = 0
-    While i < actors.Length && count < maxCount
-        If IsValidParticipant(actors[i])
+    While i < actors.Length && count < limit
+        Actor candidate = actors[i]
+        If IsValidParticipant(candidate)
+            If count == 0
+                a0 = candidate
+            ElseIf count == 1
+                a1 = candidate
+            ElseIf count == 2
+                a2 = candidate
+            ElseIf count == 3
+                a3 = candidate
+            Else
+                a4 = candidate
+            EndIf
             count += 1
         EndIf
         i += 1
     EndWhile
-    Actor[] out = OActorUtil.CreateArray(count)
-    Int dst = 0
-    i = 0
-    While i < actors.Length && dst < count
-        If IsValidParticipant(actors[i])
-            out[dst] = actors[i]
-            dst += 1
-        EndIf
-        i += 1
-    EndWhile
-    Return out
+    If count == 0
+        Return OActorUtil.EmptyArray()
+    EndIf
+    Return OActorUtil.ToArray(a0, a1, a2, a3, a4)
 EndFunction
 
 Actor Function FindPrimaryPartner(Actor selfActor, Actor[] participants)
@@ -2066,7 +2149,7 @@ Event OnUpdate()
             Else
                 anyActive += 1
                 Actor[] clean = ReadSlotActors(slot)
-                If clean.Length >= 1
+                If clean.Length >= 1 && clean[0] != None
                     String sceneId = _threadScenes[slot]
                     If sceneId == ""
                         sceneId = OThread.GetScene(tid)
@@ -2162,4 +2245,326 @@ Function OnOStimNpcInvite(String eventName, String inviteData, Float threadIdF, 
         detailsJson += ",\"partner\":\"" + EscapeJson(subActor.GetDisplayName()) + "\"}"
         CHIM_API.RequestTurn(domActor, "plugin.sharmat-ostim.npc_invite", detailsJson, False)
     EndIf
+EndFunction
+
+; ============================================================
+; v1.1.0 CBPC, DEVIOUS DEVICES (DDI) & ACHERON SOFT-HOOKS
+; Zero JContainers dependency. Always uses OActorUtil.ToArray(...)
+; and never assigns or compares arrays with None.
+; ============================================================
+
+Function OnCbpcCollision(String eventName, String nodeName, Float collisionDuration, Form actorForm)
+    HandleCbpcContact(actorForm as Actor, nodeName, collisionDuration, False)
+EndFunction
+
+Function OnCbpcGenitalCollision(String eventName, String nodeName, Float collisionDuration, Form actorForm)
+    HandleCbpcContact(actorForm as Actor, nodeName, collisionDuration, True)
+EndFunction
+
+Function HandleCbpcContact(Actor akActor, String nodeName, Float collisionDuration, Bool isGenital)
+    EnsureArrays()
+    If akActor == None || akActor == Game.GetPlayer() || akActor.IsDead() || akActor.IsInCombat()
+        Return
+    EndIf
+    If CHIM_SharmatOStim.IsProtectedMinor(akActor) || OActor.IsInOStim(akActor)
+        Return
+    EndIf
+    If !CHIM_API.GetPluginSettingBool("sharmat-ostim", "cbpc_enabled", True)
+        Return
+    EndIf
+
+    Bool isVr = (Game.GetModByName("SkyrimVR.esm") != 255)
+    If !isVr && !CHIM_API.GetPluginSettingBool("sharmat-ostim", "cbpc_flatscreen_allow", False)
+        Return
+    EndIf
+    If !CanEmitCbpcContact(akActor)
+        Return
+    EndIf
+    MarkCbpcContact(akActor)
+
+    String zone = MapCbpcZone(nodeName, isGenital)
+    String actionName = "touch"
+    If collisionDuration >= 1.5
+        actionName = "sustained_touch"
+    ElseIf collisionDuration > 0.0 && collisionDuration <= 0.25 && (zone == "butt" || zone == "leg")
+        actionName = "spank"
+    EndIf
+
+    String blockedBy = ""
+    If Game.GetModByName("Devious Devices - Integration.esm") != 255
+        zadLibs libs = Game.GetFormFromFile(0x00F624, "Devious Devices - Integration.esm") as zadLibs
+        If libs != None
+            If (zone == "vaginal" || zone == "penis" || zone == "anal") && akActor.WornHasKeyword(libs.zad_DeviousBelt)
+                blockedBy = "belt"
+            ElseIf zone == "breasts" && akActor.WornHasKeyword(libs.zad_DeviousBra)
+                blockedBy = "bra"
+            EndIf
+        EndIf
+    EndIf
+
+    Actor[] evActors = OActorUtil.ToArray(akActor)
+    String[] evRoles = new String[1]
+    evRoles[0] = "actor"
+    If evActors.Length != 1 || evActors[0] == None
+        Return
+    EndIf
+
+    String genitalJson = "false"
+    If isGenital
+        genitalJson = "true"
+    EndIf
+    String evText = "Player made CBPC " + actionName + " contact on " + akActor.GetDisplayName() + "'s " + zone + "."
+    String payloadJson = "{\"text\":\"" + EscapeJson(evText)
+    payloadJson += "\",\"zone\":\"" + EscapeJson(zone)
+    payloadJson += "\",\"action\":\"" + EscapeJson(actionName)
+    payloadJson += "\",\"duration\":" + collisionDuration
+    payloadJson += ",\"speed\":0.0"
+    payloadJson += ",\"genital\":" + genitalJson
+    payloadJson += ",\"blocked_by\":\"" + EscapeJson(blockedBy) + "\"}"
+
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.cbpc_contact", evActors, evRoles, payloadJson)
+EndFunction
+
+String Function MapCbpcZone(String nodeName, Bool isGenital)
+    String low = nodeName
+    If StringUtil.Find(low, "Anus") >= 0 || StringUtil.Find(low, "Anal") >= 0
+        Return "anal"
+    EndIf
+    If StringUtil.Find(low, "SOS") >= 0 || StringUtil.Find(low, "Penis") >= 0
+        Return "penis"
+    EndIf
+    If StringUtil.Find(low, "Genital") >= 0 || StringUtil.Find(low, "Vagina") >= 0 || StringUtil.Find(low, "Labia") >= 0 || StringUtil.Find(low, "Clit") >= 0
+        Return "vaginal"
+    EndIf
+    If isGenital
+        Return "vaginal"
+    EndIf
+    If StringUtil.Find(low, "Breast") >= 0 || StringUtil.Find(low, "Boob") >= 0
+        Return "breasts"
+    EndIf
+    If StringUtil.Find(low, "Butt") >= 0 || StringUtil.Find(low, "Rear") >= 0
+        Return "butt"
+    EndIf
+    If StringUtil.Find(low, "Belly") >= 0 || StringUtil.Find(low, "Pelvis") >= 0
+        Return "belly"
+    EndIf
+    If StringUtil.Find(low, "Head") >= 0 || StringUtil.Find(low, "Neck") >= 0
+        Return "head"
+    EndIf
+    If StringUtil.Find(low, "Shoulder") >= 0
+        Return "shoulder"
+    EndIf
+    If StringUtil.Find(low, "Thigh") >= 0 || StringUtil.Find(low, "Calf") >= 0
+        Return "leg"
+    EndIf
+    If StringUtil.Find(low, "Hand") >= 0 || StringUtil.Find(low, "Forearm") >= 0
+        Return "hand"
+    EndIf
+    Return "body"
+EndFunction
+
+Bool Function CanEmitCbpcContact(Actor akActor)
+    Float now = Utility.GetCurrentRealTime()
+    Int i = 0
+    While i < 8
+        If _cbpcActors[i] == akActor
+            Return (now - _cbpcLastTimes[i]) >= 3.0
+        EndIf
+        i += 1
+    EndWhile
+    Return True
+EndFunction
+
+Function MarkCbpcContact(Actor akActor)
+    Float now = Utility.GetCurrentRealTime()
+    Int emptyIdx = -1
+    Int i = 0
+    While i < 8
+        If _cbpcActors[i] == akActor
+            _cbpcLastTimes[i] = now
+            Return
+        EndIf
+        If emptyIdx < 0 && _cbpcActors[i] == None
+            emptyIdx = i
+        EndIf
+        i += 1
+    EndWhile
+    If emptyIdx >= 0
+        _cbpcActors[emptyIdx] = akActor
+        _cbpcLastTimes[emptyIdx] = now
+    Else
+        _cbpcActors[0] = akActor
+        _cbpcLastTimes[0] = now
+    EndIf
+EndFunction
+
+Function OnDdiDeviceEquipped(Form inventoryDevice, Form deviceKeyword, Form akActorForm)
+    HandleDdiChanged(akActorForm as Actor, "equipped", inventoryDevice)
+EndFunction
+
+Function OnDdiDeviceRemoved(Form inventoryDevice, Form deviceKeyword, Form akActorForm)
+    HandleDdiChanged(akActorForm as Actor, "removed", inventoryDevice)
+EndFunction
+
+Function HandleDdiChanged(Actor akActor, String eventKind, Form inventoryDevice)
+    EnsureArrays()
+    If akActor == None || CHIM_SharmatOStim.IsProtectedMinor(akActor)
+        Return
+    EndIf
+    If !CHIM_API.GetPluginSettingBool("sharmat-ostim", "ddi_enabled", True)
+        Return
+    EndIf
+    If Game.GetModByName("Devious Devices - Integration.esm") == 255
+        Return
+    EndIf
+    zadLibs libs = Game.GetFormFromFile(0x00F624, "Devious Devices - Integration.esm") as zadLibs
+    If libs == None
+        Return
+    EndIf
+
+    String csv = ""
+    Bool isGagged = False
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousBelt, "belt")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousBra, "bra")
+    If akActor.WornHasKeyword(libs.zad_DeviousGag)
+        csv = AppendCsvToken(csv, "gag")
+        isGagged = True
+    EndIf
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousCollar, "collar")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousArmbinder, "armbinder")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousYoke, "yoke")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousElbowTie, "elbowtie")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousStraitJacket, "straitjacket")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousBlindfold, "blindfold")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousHobbleSkirt, "hobbleskirt")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousArmCuffs, "armcuffs")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousLegCuffs, "legcuffs")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousAnkleShackles, "ankleshackles")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousPlugVaginal, "plugvaginal")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousPlugAnal, "pluganal")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousClamps, "clamps")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousCorset, "corset")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousHood, "hood")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousHarness, "harness")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousGloves, "gloves")
+    csv = AppendDdiFlag(csv, akActor, libs.zad_DeviousSuit, "suit")
+
+    If akActor != Game.GetPlayer() && CHIM_API.GetPluginSettingBool("sharmat-ostim", "ddi_gag_mouth_busy", True)
+        If !OActor.IsInOStim(akActor)
+            CHIM_API.SetMouthBusy(akActor, isGagged)
+        EndIf
+        If isGagged
+            StashDdiGagActor(akActor)
+        Else
+            RemoveDdiGagActor(akActor)
+        EndIf
+    EndIf
+
+    If csv == ""
+        CHIM_API.ClearActorState(akActor, "sharmat-ostim.ddi_devices")
+    Else
+        CHIM_API.SetActorState(akActor, "sharmat-ostim.ddi_devices", TruncateText("wearing: " + csv, 158), 0)
+    EndIf
+
+    String devName = "device"
+    If inventoryDevice != None && inventoryDevice.GetName() != ""
+        devName = TruncateText(inventoryDevice.GetName(), 80)
+    EndIf
+
+    Actor[] evActors = OActorUtil.ToArray(akActor)
+    String[] evRoles = new String[1]
+    evRoles[0] = "actor"
+    If evActors.Length != 1 || evActors[0] == None
+        Return
+    EndIf
+
+    String gaggedJson = "false"
+    If isGagged
+        gaggedJson = "true"
+    EndIf
+    String evText = akActor.GetDisplayName() + " " + eventKind + " " + devName + "."
+    String payloadJson = "{\"text\":\"" + EscapeJson(evText)
+    payloadJson += "\",\"devices\":\"" + EscapeJson(TruncateText(csv, 320))
+    payloadJson += "\",\"event_kind\":\"" + EscapeJson(eventKind)
+    payloadJson += "\",\"device_name\":\"" + EscapeJson(devName)
+    payloadJson += "\",\"gagged\":" + gaggedJson + "}"
+
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.ddi_devices", evActors, evRoles, payloadJson)
+EndFunction
+
+String Function AppendDdiFlag(String csv, Actor akActor, Keyword kw, String slug)
+    If kw != None && akActor.WornHasKeyword(kw)
+        Return AppendCsvToken(csv, slug)
+    EndIf
+    Return csv
+EndFunction
+
+String Function AppendCsvToken(String csv, String token)
+    If csv == ""
+        Return token
+    EndIf
+    Return csv + "," + token
+EndFunction
+
+Function StashDdiGagActor(Actor akActor)
+    Int i = 0
+    While i < 8
+        If _ddiGagActors[i] == akActor
+            Return
+        EndIf
+        If _ddiGagActors[i] == None
+            _ddiGagActors[i] = akActor
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function RemoveDdiGagActor(Actor akActor)
+    Int i = 0
+    While i < 8
+        If _ddiGagActors[i] == akActor
+            _ddiGagActors[i] = None
+            Return
+        EndIf
+        i += 1
+    EndWhile
+EndFunction
+
+Function OnActorDefeated(Actor akVictim)
+    EnsureArrays()
+    If akVictim == None || akVictim == Game.GetPlayer() || akVictim.IsDead()
+        Return
+    EndIf
+    If CHIM_SharmatOStim.IsProtectedMinor(akVictim)
+        Return
+    EndIf
+    If !CHIM_API.GetPluginSettingBool("sharmat-ostim", "acheron_enabled", True)
+        Return
+    EndIf
+
+    ActorBase base = akVictim.GetActorBase()
+    If base == None || !base.IsUnique()
+        Return
+    EndIf
+
+    Bool autoBind = CHIM_API.GetPluginSettingBool("sharmat-ostim", "acheron_auto_bind", False)
+    String autoBindJson = "false"
+    If autoBind
+        autoBindJson = "true"
+    EndIf
+
+    Actor[] evActors = OActorUtil.ToArray(akVictim)
+    String[] evRoles = new String[1]
+    evRoles[0] = "actor"
+    If evActors.Length != 1 || evActors[0] == None
+        Return
+    EndIf
+
+    String evText = akVictim.GetDisplayName() + " was defeated via Acheron."
+    String payloadJson = "{\"text\":\"" + EscapeJson(evText)
+    payloadJson += "\",\"defeat_type\":\"combat_defeat\""
+    payloadJson += ",\"auto_bound\":" + autoBindJson + "}"
+
+    CHIM_API.SendContextEvent("plugin.sharmat-ostim.acheron_defeat", evActors, evRoles, payloadJson)
 EndFunction

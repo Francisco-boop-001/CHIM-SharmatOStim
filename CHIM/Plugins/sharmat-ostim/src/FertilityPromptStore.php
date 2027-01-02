@@ -49,6 +49,10 @@ final class FertilityPromptStore
     /** @var array<string, string> Fallback in-memory mirror for tests when no store is persisted. */
     private array $memory = [];
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * @return array<string, string>
      */
@@ -61,6 +65,19 @@ final class FertilityPromptStore
      * @return array<string, string>
      */
     public function getAll(PluginContext $context): array
+    {
+        if ($this->cache !== null) {
+            /** @var array<string, string> $all */
+            $all = $this->cache->memo($context, 'derived_global', 'fertility_prompts_all', fn (): array => $this->loadAll($context));
+            return $all;
+        }
+        return $this->loadAll($context);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function loadAll(PluginContext $context): array
     {
         $saved = $this->readOverrides($context);
         $merged = self::DEFAULTS;
@@ -91,7 +108,11 @@ final class FertilityPromptStore
 
         $this->memory = $clean;
         try {
-            $context->globalStore()->set(self::STORE_KEY, $clean);
+            if ($this->cache !== null) {
+                $this->cache->globalSet($context, self::STORE_KEY, $clean);
+            } else {
+                $context->globalStore()->set(self::STORE_KEY, $clean);
+            }
         } catch (Throwable) {
             // No store available.
         }
@@ -106,7 +127,11 @@ final class FertilityPromptStore
     {
         $this->memory = [];
         try {
-            $context->globalStore()->set(self::STORE_KEY, []);
+            if ($this->cache !== null) {
+                $this->cache->globalSet($context, self::STORE_KEY, []);
+            } else {
+                $context->globalStore()->set(self::STORE_KEY, []);
+            }
         } catch (Throwable) {
             // No store available.
         }
@@ -141,7 +166,9 @@ final class FertilityPromptStore
     private function readOverrides(PluginContext $context): array
     {
         try {
-            $raw = $context->globalStore()->get(self::STORE_KEY, []);
+            $raw = $this->cache !== null
+                ? $this->cache->globalGet($context, self::STORE_KEY, [])
+                : $context->globalStore()->get(self::STORE_KEY, []);
             return is_array($raw) ? $raw : [];
         } catch (Throwable) {
             return $this->memory;

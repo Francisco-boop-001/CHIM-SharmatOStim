@@ -33,6 +33,9 @@ final class SentimentGate
     /** @var Closure(string, int, int): (?array<string, mixed>) */
     private Closure $resolver;
 
+    /** @var array<string, array<string, int>|null> Per-instance memo keyed by pt|cid|gamets */
+    private array $vectorCache = [];
+
     /**
      * @param (callable(string, int, int): (?array<string, mixed>))|null $resolver Optional test double for SentimentManager::currentTowardPlayer.
      */
@@ -73,9 +76,16 @@ final class SentimentGate
         if ($playthroughId === '' || $characterId <= 0) {
             return null;
         }
+        $cacheKey = $playthroughId . '|' . $characterId . '|' . $gamets;
+        if (array_key_exists($cacheKey, $this->vectorCache)) {
+            return $this->vectorCache[$cacheKey];
+        }
         $snapshot = ($this->resolver)($playthroughId, $characterId, $gamets);
         if (!is_array($snapshot) || !is_array($snapshot['vector'] ?? null)) {
-            return null;
+            if (count($this->vectorCache) > 64) {
+                $this->vectorCache = [];
+            }
+            return $this->vectorCache[$cacheKey] = null;
         }
         $vector = [];
         foreach ($snapshot['vector'] as $key => $value) {
@@ -83,7 +93,15 @@ final class SentimentGate
                 $vector[$key] = (int) $value;
             }
         }
-        return $vector;
+        if (count($this->vectorCache) > 64) {
+            $this->vectorCache = [];
+        }
+        return $this->vectorCache[$cacheKey] = $vector;
+    }
+
+    public function flushCache(): void
+    {
+        $this->vectorCache = [];
     }
 
     /**

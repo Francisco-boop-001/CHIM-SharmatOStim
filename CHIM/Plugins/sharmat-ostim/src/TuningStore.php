@@ -26,6 +26,13 @@ final class TuningStore
     /** @var array<string, bool|int> In-memory fallback when no globalStore is available. */
     private array $memory = [];
 
+    /** @var array<string, bool|int>|null */
+    private static ?array $defaultsCache = null;
+
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Ordered logical categories for the Gates & Rules studio.
      *
@@ -431,6 +438,53 @@ final class TuningStore
             'max' => 100,
             'unit' => 'pts',
         ];
+        $schema['cbpc_ttl_seconds'] = [
+            'category' => 'injections',
+            'label' => 'CBPC Contact TTL',
+            'description' => 'Seconds a recent CBPC touch/spank remains in NPC prompt context.',
+            'type' => 'int',
+            'default' => 45,
+            'min' => 10,
+            'max' => 300,
+            'unit' => 's',
+        ];
+        $schema['cbpc_reaction_cooldown_sec'] = [
+            'category' => 'turn_limits',
+            'label' => 'CBPC Reaction Turn Cooldown',
+            'description' => 'Minimum seconds between proactive spoken reactions to CBPC touch/spanking per NPC.',
+            'type' => 'int',
+            'default' => 15,
+            'min' => 3,
+            'max' => 120,
+            'unit' => 's',
+        ];
+        $schema['cbpc_arousal_gain_sensitive'] = [
+            'category' => 'arousal_tuning',
+            'label' => 'CBPC Sensitive Touch Arousal Gain',
+            'description' => 'Arousal points gained on welcomed sensitive-zone contact.',
+            'type' => 'int',
+            'default' => 6,
+            'min' => 0,
+            'max' => 30,
+            'unit' => 'pts',
+        ];
+        $schema['ddi_enforce_chastity_gates'] = [
+            'category' => 'action_toggles',
+            'label' => 'DDI Chastity Action Gates',
+            'description' => 'Block penetrating/titfuck OStim actions when a locked DDI chastity belt or bra is worn.',
+            'type' => 'bool',
+            'default' => true,
+        ];
+        $schema['acheron_defeat_ttl_sec'] = [
+            'category' => 'worker_rules',
+            'label' => 'Acheron Defeat Context TTL',
+            'description' => 'Seconds a recent Acheron combat defeat stays active in NPC prompt context.',
+            'type' => 'int',
+            'default' => 3600,
+            'min' => 300,
+            'max' => 86400,
+            'unit' => 's',
+        ];
 
         return $schema;
     }
@@ -440,11 +494,14 @@ final class TuningStore
      */
     public static function defaults(): array
     {
+        if (self::$defaultsCache !== null) {
+            return self::$defaultsCache;
+        }
         $out = [];
         foreach (self::schema() as $k => $meta) {
             $out[$k] = $meta['default'];
         }
-        return $out;
+        return self::$defaultsCache = $out;
     }
 
     /**
@@ -476,6 +533,11 @@ final class TuningStore
      */
     public function getAll(PluginContext $context): array
     {
+        if ($this->cache !== null) {
+            /** @var array<string, bool|int> $merged */
+            $merged = $this->cache->memo($context, 'derived_global', 'tuning_all', fn (): array => array_merge(self::defaults(), $this->getOverrides($context)));
+            return $merged;
+        }
         return array_merge(self::defaults(), $this->getOverrides($context));
     }
 
@@ -627,7 +689,9 @@ final class TuningStore
     private function readRaw(PluginContext $context): array
     {
         try {
-            $stored = $context->globalStore()->get(self::STORE_KEY);
+            $stored = $this->cache !== null
+                ? $this->cache->globalGet($context, self::STORE_KEY)
+                : $context->globalStore()->get(self::STORE_KEY);
             if (is_array($stored)) {
                 $this->memory = $stored;
                 return $stored;
@@ -645,7 +709,11 @@ final class TuningStore
     {
         $this->memory = $overrides;
         try {
-            $context->globalStore()->set(self::STORE_KEY, $overrides);
+            if ($this->cache !== null) {
+                $this->cache->globalSet($context, self::STORE_KEY, $overrides);
+            } else {
+                $context->globalStore()->set(self::STORE_KEY, $overrides);
+            }
         } catch (Throwable) {
             // Ignore when no globalStore is available.
         }

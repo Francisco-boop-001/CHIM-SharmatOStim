@@ -25,20 +25,57 @@ final class SkoomaTracker
 
     private int $lastRecordedGamets = -1;
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Records the newest observed game clock timestamp.
-     * Rewinds cleanly when loading an earlier save with a smaller gamets.
+     * In hot synchronous hooks ($persist = false), updates in-memory only so
+     * dialogue.context.sections performs ZERO synchronous DB writes.
      */
-    public function recordClock(PluginContext $context, int $gamets): void
+    public function recordClock(PluginContext $context, int $gamets, bool $persist = false): void
     {
         if ($gamets <= 0 || $gamets === $this->lastRecordedGamets) {
             return;
         }
-        $prev = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
-        if ($gamets !== $prev) {
-            $context->saveStore()->set(self::GAMETS_KEY, $gamets);
-        }
         $this->lastRecordedGamets = $gamets;
+        if (!$persist) {
+            return;
+        }
+        $actors = $this->readActors($context);
+        if ($actors === []) {
+            return;
+        }
+        $prev = (int) ($this->saveGet($context, self::GAMETS_KEY) ?? 0);
+        if ($gamets !== $prev) {
+            $this->saveSet($context, self::GAMETS_KEY, $gamets);
+        }
+    }
+
+    private function latestGamets(PluginContext $context, int $gamets): int
+    {
+        if ($gamets > 0) {
+            return $gamets;
+        }
+        $saved = (int) ($this->saveGet($context, self::GAMETS_KEY) ?? 0);
+        return max($this->lastRecordedGamets > 0 ? $this->lastRecordedGamets : 0, $saved);
+    }
+
+    private function saveGet(PluginContext $context, string $key, mixed $default = null): mixed
+    {
+        return $this->cache !== null
+            ? $this->cache->saveGet($context, $key, $default)
+            : $context->saveStore()->get($key, $default);
+    }
+
+    private function saveSet(PluginContext $context, string $key, mixed $value): void
+    {
+        if ($this->cache !== null) {
+            $this->cache->saveSet($context, $key, $value);
+        } else {
+            $context->saveStore()->set($key, $value);
+        }
     }
 
     /**
@@ -269,7 +306,7 @@ final class SkoomaTracker
             'dose_history_unix' => [],
         ];
 
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         if ($gamets > 0) {
             $this->recordClock($context, $gamets);
         }
@@ -374,7 +411,7 @@ final class SkoomaTracker
         }
 
         $actors[$key] = $existing;
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         return self::resolveState($existing, $effectiveGamets, $cfg, $nowU);
     }
@@ -414,7 +451,7 @@ final class SkoomaTracker
 
         $nowU = $nowUnix > 0 ? $nowUnix : time();
         $cfg = self::readConfig($context);
-        $gamets = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $gamets = $this->latestGamets($context, 0);
         $actors = $this->loadAllRaw($context);
         $key = $this->resolveAndMigrateKey($actors, $characterId, $name, $isPlayer);
 
@@ -446,7 +483,7 @@ final class SkoomaTracker
         $existing['had_speed_boost'] = $stage === 2 ? true : (bool) ($existing['had_speed_boost'] ?? false);
 
         $actors[$key] = $existing;
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         return self::resolveState($existing, $gamets, $cfg, $nowU);
     }
@@ -466,7 +503,7 @@ final class SkoomaTracker
     ): array {
         $nowU = $nowUnix > 0 ? $nowUnix : time();
         $cfg = self::readConfig($context);
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         $actors = $this->loadAllRaw($context);
         $key = $this->resolveAndMigrateKey($actors, $characterId, $name, $isPlayer);
         $rec = is_array($actors[$key] ?? null) ? $actors[$key] : [
@@ -489,7 +526,7 @@ final class SkoomaTracker
         $rec['sap_collapsed_at'] = $nowU;
         $rec['sap_collapse_gamets'] = $effectiveGamets;
         $actors[$key] = $rec;
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
         return self::resolveState($rec, $effectiveGamets, $cfg, $nowU);
     }
 
@@ -507,7 +544,7 @@ final class SkoomaTracker
     ): ?array {
         $nowU = $nowUnix > 0 ? $nowUnix : time();
         $cfg = self::readConfig($context);
-        $gamets = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $gamets = $this->latestGamets($context, 0);
         $actors = $this->loadAllRaw($context);
         $key = $this->resolveAndMigrateKey($actors, $characterId, $name, $isPlayer);
         if (!isset($actors[$key]) || !is_array($actors[$key])) {
@@ -517,7 +554,7 @@ final class SkoomaTracker
         $actors[$key]['sap_collapsed_at'] = 0;
         $actors[$key]['sap_collapse_gamets'] = 0;
         $actors[$key]['sap_roused_at'] = $nowU;
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
         return self::resolveState($actors[$key], $gamets, $cfg, $nowU);
     }
 
@@ -547,7 +584,7 @@ final class SkoomaTracker
         }
 
         if ($removed) {
-            $context->saveStore()->set(self::STORE_KEY, $actors);
+            $this->saveSet($context, self::STORE_KEY, $actors);
         }
         return $removed;
     }
@@ -575,7 +612,7 @@ final class SkoomaTracker
         if ($record === null) {
             return null;
         }
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         return self::resolveState($record, $effectiveGamets, self::readConfig($context), $nowUnix);
     }
 
@@ -588,7 +625,7 @@ final class SkoomaTracker
         if (!is_array($actors['player'] ?? null)) {
             return null;
         }
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         return self::resolveState($actors['player'], $effectiveGamets, self::readConfig($context), $nowUnix);
     }
 
@@ -604,7 +641,7 @@ final class SkoomaTracker
             return [];
         }
         $cfg = self::readConfig($context);
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         $out = [];
         foreach ($actors as $record) {
             if (!is_array($record)) {
@@ -690,7 +727,7 @@ final class SkoomaTracker
         if (!isset($actors[$key]) || !is_array($actors[$key])) {
             return null;
         }
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         $resolved = self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
         $curBargain = (string) $resolved['bargain_status'];
 
@@ -708,7 +745,7 @@ final class SkoomaTracker
             'turns_unpaid' => 0,
             'stiffed_count' => $prevStiff,
         ];
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         return self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
     }
@@ -735,7 +772,7 @@ final class SkoomaTracker
         if (!isset($actors[$key]) || !is_array($actors[$key])) {
             return null;
         }
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         $resolved = self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
         if ((int) $resolved['stage'] < 3) {
             return null;
@@ -754,7 +791,7 @@ final class SkoomaTracker
             'turns_unpaid' => 0,
             'stiffed_count' => (int) ($resolved['stiffed_count'] ?? 0),
         ];
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         return self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
     }
@@ -782,7 +819,7 @@ final class SkoomaTracker
         if (($cur['status'] ?? '') !== 'in_scene_owed') {
             return null;
         }
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         $actors[$key]['bargain'] = [
             'status' => 'owed',
             'item_label' => (string) ($cur['item_label'] ?? 'skooma'),
@@ -791,7 +828,7 @@ final class SkoomaTracker
             'turns_unpaid' => 0,
             'stiffed_count' => (int) ($cur['stiffed_count'] ?? 0),
         ];
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         return self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
     }
@@ -819,7 +856,7 @@ final class SkoomaTracker
         if (($cur['status'] ?? '') !== 'owed') {
             return null;
         }
-        $effectiveGamets = $gamets > 0 ? $gamets : (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $effectiveGamets = $this->latestGamets($context, $gamets);
         $turns = ((int) ($cur['turns_unpaid'] ?? 0)) + 1;
         $justStiffed = false;
         if ($turns >= 2) {
@@ -831,7 +868,7 @@ final class SkoomaTracker
         }
         $cur['turns_unpaid'] = $turns;
         $actors[$key]['bargain'] = $cur;
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         $state = self::resolveState($actors[$key], $effectiveGamets, $cfg, $nowU);
         $state['just_stiffed'] = $justStiffed;
@@ -851,7 +888,7 @@ final class SkoomaTracker
     ): array {
         $nowU = $nowUnix > 0 ? $nowUnix : time();
         $cfg = self::readConfig($context);
-        $gamets = (int) ($context->saveStore()->get(self::GAMETS_KEY) ?? 0);
+        $gamets = $this->latestGamets($context, 0);
         $actors = $this->loadAllRaw($context);
         $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
         if (!isset($actors[$key]) || !is_array($actors[$key])) {
@@ -867,7 +904,7 @@ final class SkoomaTracker
             'turns_unpaid' => 2,
             'stiffed_count' => ((int) ($prev['stiffed_count'] ?? 0)) + 1,
         ];
-        $context->saveStore()->set(self::STORE_KEY, $actors);
+        $this->saveSet($context, self::STORE_KEY, $actors);
 
         return self::resolveState($actors[$key], $gamets, $cfg, $nowU);
     }
@@ -878,7 +915,7 @@ final class SkoomaTracker
         $key = $this->resolveAndMigrateKey($actors, $characterId, $name, false);
         if (isset($actors[$key]) && is_array($actors[$key]) && !empty($actors[$key]['had_speed_boost'])) {
             $actors[$key]['had_speed_boost'] = false;
-            $context->saveStore()->set(self::STORE_KEY, $actors);
+            $this->saveSet($context, self::STORE_KEY, $actors);
         }
     }
 
@@ -902,7 +939,7 @@ final class SkoomaTracker
         $actors = $this->loadAllRaw($context);
         if (isset($actors['cid:' . $characterId]) && is_array($actors['cid:' . $characterId])) {
             $actors['cid:' . $characterId]['last_bark_unix'] = $now;
-            $context->saveStore()->set(self::STORE_KEY, $actors);
+            $this->saveSet($context, self::STORE_KEY, $actors);
         }
     }
 
@@ -926,7 +963,7 @@ final class SkoomaTracker
         $actors = $this->loadAllRaw($context);
         if (isset($actors['cid:' . $characterId]) && is_array($actors['cid:' . $characterId])) {
             $actors['cid:' . $characterId]['last_idle_unix'] = $now;
-            $context->saveStore()->set(self::STORE_KEY, $actors);
+            $this->saveSet($context, self::STORE_KEY, $actors);
         }
     }
 
@@ -965,8 +1002,8 @@ final class SkoomaTracker
 
     public function clearAll(PluginContext $context): void
     {
-        $context->saveStore()->set(self::STORE_KEY, []);
-        $context->saveStore()->set(self::GAMETS_KEY, 0);
+        $this->saveSet($context, self::STORE_KEY, []);
+        $this->saveSet($context, self::GAMETS_KEY, 0);
     }
 
     /**
@@ -974,7 +1011,7 @@ final class SkoomaTracker
      */
     private function loadAllRaw(PluginContext $context): array
     {
-        $raw = $context->saveStore()->get(self::STORE_KEY);
+        $raw = $this->saveGet($context, self::STORE_KEY);
         return is_array($raw) ? $raw : [];
     }
 

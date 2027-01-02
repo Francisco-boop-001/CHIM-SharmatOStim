@@ -217,13 +217,32 @@ final class SkoomaPromptStore
         return null;
     }
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * @return array<string, string>
      */
     public function getAll(PluginContext $context): array
     {
+        if ($this->cache !== null) {
+            /** @var array<string, string> $all */
+            $all = $this->cache->memo($context, 'derived_global', 'skooma_prompts_all', fn (): array => $this->loadAll($context));
+            return $all;
+        }
+        return $this->loadAll($context);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function loadAll(PluginContext $context): array
+    {
         $defaults = self::defaults();
-        $saved = $context->globalStore()->get(self::GLOBAL_KEY_PROMPTS);
+        $saved = $this->cache !== null
+            ? $this->cache->globalGet($context, self::GLOBAL_KEY_PROMPTS)
+            : $context->globalStore()->get(self::GLOBAL_KEY_PROMPTS);
         if (!is_array($saved)) {
             return $defaults;
         }
@@ -259,7 +278,11 @@ final class SkoomaPromptStore
                 $next[$key] = $current[$key];
             }
         }
-        $context->globalStore()->set(self::GLOBAL_KEY_PROMPTS, $next);
+        if ($this->cache !== null) {
+            $this->cache->globalSet($context, self::GLOBAL_KEY_PROMPTS, $next);
+        } else {
+            $context->globalStore()->set(self::GLOBAL_KEY_PROMPTS, $next);
+        }
         return $next;
     }
 
@@ -268,7 +291,9 @@ final class SkoomaPromptStore
      */
     public function getMatchTerms(PluginContext $context): array
     {
-        $saved = $context->globalStore()->get(self::GLOBAL_KEY_TERMS);
+        $saved = $this->cache !== null
+            ? $this->cache->globalGet($context, self::GLOBAL_KEY_TERMS)
+            : $context->globalStore()->get(self::GLOBAL_KEY_TERMS);
         if (!is_array($saved)) {
             return self::defaultMatchTerms();
         }
@@ -286,7 +311,11 @@ final class SkoomaPromptStore
         if ($clean === []) {
             $clean = self::defaultMatchTerms();
         }
-        $context->globalStore()->set(self::GLOBAL_KEY_TERMS, $clean);
+        if ($this->cache !== null) {
+            $this->cache->globalSet($context, self::GLOBAL_KEY_TERMS, $clean);
+        } else {
+            $context->globalStore()->set(self::GLOBAL_KEY_TERMS, $clean);
+        }
         return $clean;
     }
 

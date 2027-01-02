@@ -21,6 +21,10 @@ final class IntimacyMemory
     /** @var array<string, array<string, mixed>> */
     private array $memory = [];
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * @param array<string, mixed> $event
      */
@@ -261,7 +265,11 @@ final class IntimacyMemory
     {
         $this->memory = [];
         try {
-            $context->saveStore()->set(self::STORE_KEY, []);
+            if ($this->cache !== null) {
+                $this->cache->saveSet($context, self::STORE_KEY, []);
+            } else {
+                $context->saveStore()->set(self::STORE_KEY, []);
+            }
         } catch (Throwable) {
             // No active save yet.
         }
@@ -359,7 +367,9 @@ final class IntimacyMemory
     private function readAll(PluginContext $context): array
     {
         try {
-            $raw = $context->saveStore()->get(self::STORE_KEY, []);
+            $raw = $this->cache !== null
+                ? $this->cache->saveGet($context, self::STORE_KEY, [])
+                : $context->saveStore()->get(self::STORE_KEY, []);
             return is_array($raw) ? $raw : [];
         } catch (Throwable) {
             return $this->memory;
@@ -373,7 +383,11 @@ final class IntimacyMemory
     {
         $this->memory = $data;
         try {
-            $context->saveStore()->set(self::STORE_KEY, $data);
+            if ($this->cache !== null) {
+                $this->cache->saveSet($context, self::STORE_KEY, $data);
+            } else {
+                $context->saveStore()->set(self::STORE_KEY, $data);
+            }
         } catch (Throwable) {
             // No active save yet.
         }

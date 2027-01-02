@@ -17,6 +17,10 @@ final class SceneCatalog
 {
     public const TABLE = 'scenes';
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Case-insensitive lookup of one scene record.
      *
@@ -29,18 +33,76 @@ final class SceneCatalog
             return null;
         }
 
+        $loader = function () use ($context, $needle): ?array {
+            try {
+                $db = $context->database();
+                $table = $db->table(self::TABLE);
+                $row = $db->fetchOne(
+                    "SELECT scene_id, scene_id_lower, name, modpack, furniture, actor_count, "
+                    . "actions_json, tags_json, actors_json, description, source, updated_at "
+                    . "FROM {$table} WHERE scene_id_lower = :scene_id_lower LIMIT 1",
+                    ['scene_id_lower' => $needle],
+                );
+                return $row !== null ? self::hydrateRow($row) : null;
+            } catch (Throwable) {
+                return null;
+            }
+        };
+
+        return $this->cache !== null
+            ? $this->cache->sceneLookup($context, $needle, $loader)
+            : $loader();
+    }
+
+    public function invalidateCache(PluginContext $context, ?string $sceneId = null): void
+    {
+        if ($this->cache !== null) {
+            $this->cache->invalidateScene($context, $sceneId !== null ? strtolower(trim($sceneId)) : null);
+        }
+    }
+
+    /**
+     * Counts scenes awaiting LLM description enrichment (imported_ostim source).
+     */
+    public function pendingDescriptionCount(PluginContext $context): int
+    {
         try {
             $db = $context->database();
             $table = $db->table(self::TABLE);
             $row = $db->fetchOne(
+                "SELECT COUNT(*) AS cnt FROM {$table} WHERE source = :source",
+                ['source' => 'imported_ostim'],
+            );
+            return (int) ($row['cnt'] ?? 0);
+        } catch (Throwable) {
+            return 0;
+        }
+    }
+
+    /**
+     * Fetches up to $limit imported_ostim scenes awaiting AI description generation.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function fetchPendingDescriptions(PluginContext $context, int $limit = 10): array
+    {
+        $limit = max(1, min(100, $limit));
+        try {
+            $db = $context->database();
+            $table = $db->table(self::TABLE);
+            $rows = $db->fetchAll(
                 "SELECT scene_id, scene_id_lower, name, modpack, furniture, actor_count, "
                 . "actions_json, tags_json, actors_json, description, source, updated_at "
-                . "FROM {$table} WHERE scene_id_lower = :scene_id_lower LIMIT 1",
-                ['scene_id_lower' => $needle],
+                . "FROM {$table} WHERE source = :source ORDER BY scene_id_lower ASC LIMIT :limit OFFSET :offset",
+                ['source' => 'imported_ostim', 'limit' => $limit, 'offset' => 0],
             );
-            return $row !== null ? self::hydrateRow($row) : null;
+            $out = [];
+            foreach ($rows as $row) {
+                $out[] = self::hydrateRow($row);
+            }
+            return $out;
         } catch (Throwable) {
-            return null;
+            return [];
         }
     }
 
@@ -99,6 +161,9 @@ final class SceneCatalog
         $table = $db->table(self::TABLE);
 
         $db->transactional(static function () use ($db, $table, $records, $overwriteCustom, &$inserted, &$updated, &$skipped): void {
+            // Normalize batch first and bulk pre-fetch existing rows in one query when supported.
+            $normalized = [];
+            $lowers = [];
             foreach ($records as $raw) {
                 if (!is_array($raw)) {
                     $skipped++;
@@ -109,26 +174,57 @@ final class SceneCatalog
                     $skipped++;
                     continue;
                 }
-
                 $lower = strtolower($norm['scene_id']);
-                $existing = $db->fetchOne(
+                $normalized[] = [$lower, $norm];
+                $lowers[$lower] = true;
+            }
+
+            $existingMap = [];
+            if ($lowers !== []) {
+                $keys = array_keys($lowers);
+                $placeholders = [];
+                $params = [];
+                foreach ($keys as $idx => $k) {
+                    $ph = ':k' . $idx;
+                    $placeholders[] = $ph;
+                    $params['k' . $idx] = $k;
+                }
+                try {
+                    $prefetched = $db->fetchAll(
+                        "SELECT scene_id, scene_id_lower, name, modpack, furniture, actor_count, actions_json, tags_json, actors_json, description, source "
+                        . "FROM {$table} WHERE scene_id_lower IN (" . implode(', ', $placeholders) . ')',
+                        $params,
+                    );
+                    foreach ($prefetched as $prow) {
+                        if (is_array($prow) && isset($prow['scene_id_lower'])) {
+                            $existingMap[strtolower((string) $prow['scene_id_lower'])] = $prow;
+                        }
+                    }
+                } catch (Throwable) {
+                    $existingMap = [];
+                }
+            }
+
+            foreach ($normalized as [$lower, $norm]) {
+                $existing = $existingMap[$lower] ?? $db->fetchOne(
                     "SELECT scene_id, name, modpack, furniture, actor_count, actions_json, tags_json, actors_json, description, source "
                     . "FROM {$table} WHERE scene_id_lower = :scene_id_lower LIMIT 1",
                     ['scene_id_lower' => $lower],
                 );
 
                 if ($existing === null) {
+                    $params = self::rowParams($norm, $lower);
                     $db->execute(
                         "INSERT INTO {$table} (scene_id, scene_id_lower, name, modpack, furniture, actor_count, actions_json, tags_json, actors_json, description, source, updated_at) "
                         . "VALUES (:scene_id, :scene_id_lower, :name, :modpack, :furniture, :actor_count, CAST(:actions_json AS jsonb), CAST(:tags_json AS jsonb), CAST(:actors_json AS jsonb), :description, :source, NOW())",
-                        self::rowParams($norm, $lower),
+                        $params,
                     );
+                    $existingMap[$lower] = $params;
                     $inserted++;
                     continue;
                 }
 
                 $existingSource = (string) ($existing['source'] ?? '');
-                $incomingSource = (string) ($norm['source'] ?? 'imported_ostim');
 
                 // Never overwrite user-edited custom scenes unless explicitly requested.
                 if ($existingSource === 'custom' && !$overwriteCustom) {
@@ -137,17 +233,21 @@ final class SceneCatalog
                 }
 
                 $merged = self::mergeExistingAndIncoming(self::hydrateRow($existing), $norm, $overwriteCustom);
+                $params = self::rowParams($merged, $lower);
                 $db->execute(
                     "UPDATE {$table} SET "
                     . "name = :name, modpack = :modpack, furniture = :furniture, actor_count = :actor_count, "
                     . "actions_json = CAST(:actions_json AS jsonb), tags_json = CAST(:tags_json AS jsonb), actors_json = CAST(:actors_json AS jsonb), "
                     . "description = :description, source = :source, updated_at = NOW() "
                     . "WHERE scene_id_lower = :scene_id_lower",
-                    self::rowParams($merged, $lower),
+                    $params,
                 );
+                $existingMap[$lower] = $params;
                 $updated++;
             }
         });
+
+        $this->invalidateCache($context);
 
         return [
             'inserted' => $inserted,
@@ -198,6 +298,8 @@ final class SceneCatalog
             );
         }
 
+        $this->invalidateCache($context, $lower);
+
         return $norm;
     }
 
@@ -213,6 +315,9 @@ final class SceneCatalog
             "DELETE FROM {$table} WHERE scene_id_lower = :scene_id_lower",
             ['scene_id_lower' => $lower],
         );
+        if ($changed > 0) {
+            $this->invalidateCache($context, $lower);
+        }
         return $changed > 0;
     }
 

@@ -31,6 +31,18 @@ final class IntimacyPromptEngine
     /** @var Closure(PluginContext): (?bool) */
     private Closure $playerNakedResolver;
 
+    private ?RequestCache $cache = null;
+    private ?TurnEvaluationCache $turnCache = null;
+    /** @var (Closure(array<string, mixed>): void)|null Optional deferred queue for naked-arousal gains (avoids sync writes in dialogue.context.sections). */
+    private ?Closure $deferNakedGain = null;
+
+    public function attachOptimizations(?RequestCache $cache, ?TurnEvaluationCache $turnCache, ?callable $deferNakedGain = null): void
+    {
+        $this->cache = $cache;
+        $this->turnCache = $turnCache;
+        $this->deferNakedGain = $deferNakedGain !== null ? Closure::fromCallable($deferNakedGain) : null;
+    }
+
     /**
      * @param (callable(PluginContext): (?bool))|null $playerNakedResolver Optional test double for core()->player()->summary()['naked'].
      */
@@ -77,12 +89,27 @@ final class IntimacyPromptEngine
         }
 
         $now = $nowUnix > 0 ? $nowUnix : time();
-        $tuning = $this->tuning->getAll($context);
-        $scene = $this->sceneTracker->findSceneForActor($context, $payload->npcCharacterId, $npcName);
-        $profilesEnabled = (bool) $context->setting('intimacy_profiles_enabled');
-        $profile = $profilesEnabled ? $this->profileStore->get($context, $payload->npcCharacterId) : null;
-        $vector = $this->sentimentGate->vectorFor($payload->playthroughId, $payload->npcCharacterId, $payload->gamets);
-        $mem = $this->memory->findForActor($context, $payload->npcCharacterId, $npcName);
+        $tuning = $this->turnCache !== null
+            ? $this->turnCache->get($context, $payload, 'tuning', fn (): array => $this->tuning->getAll($context))
+            : $this->tuning->getAll($context);
+        $scene = $this->turnCache !== null
+            ? $this->turnCache->get($context, $payload, 'active_scene', fn (): ?array => $this->sceneTracker->findSceneForActor($context, $payload->npcCharacterId, $npcName))
+            : $this->sceneTracker->findSceneForActor($context, $payload->npcCharacterId, $npcName);
+        $profilesEnabled = $this->turnCache !== null
+            ? (bool) $this->turnCache->get($context, $payload, 'profiles_enabled', static fn (): bool => (bool) $context->setting('intimacy_profiles_enabled'))
+            : (bool) $context->setting('intimacy_profiles_enabled');
+        $profile = null;
+        if ($profilesEnabled) {
+            $profile = $this->turnCache !== null
+                ? $this->turnCache->get($context, $payload, 'profile', fn (): ?array => $this->profileStore->get($context, $payload->npcCharacterId))
+                : $this->profileStore->get($context, $payload->npcCharacterId);
+        }
+        $vector = $this->turnCache !== null
+            ? $this->turnCache->get($context, $payload, 'sentiment', fn (): ?array => $this->sentimentGate->vectorFor($payload->playthroughId, $payload->npcCharacterId, $payload->gamets))
+            : $this->sentimentGate->vectorFor($payload->playthroughId, $payload->npcCharacterId, $payload->gamets);
+        $mem = $this->turnCache !== null
+            ? $this->turnCache->get($context, $payload, 'memory', fn (): ?array => $this->memory->findForActor($context, $payload->npcCharacterId, $npcName))
+            : $this->memory->findForActor($context, $payload->npcCharacterId, $npcName);
 
         // ---- CASE A: NPC IS IN AN ACTIVE OSTIM SCENE ----
         if ($scene !== null) {
@@ -318,26 +345,34 @@ final class IntimacyPromptEngine
 
         // 2b. Bound freedom / poison notes & FMR NG training agreed note (v1.0.0)
         if ($payload->npcCharacterId !== null) {
-            try {
-                $reqMap = $context->saveStore()->get('bound_freedom_requested', []);
-                if (is_array($reqMap) && !empty($reqMap[(string) $payload->npcCharacterId])) {
-                    $lines[] = $this->prompts->get($context, 'bound_freedom_requested');
+            if ($profile !== null && !empty($profile['is_bound'])) {
+                try {
+                    $reqMap = $this->cache !== null
+                        ? $this->cache->saveGet($context, 'bound_freedom_requested', [])
+                        : $context->saveStore()->get('bound_freedom_requested', []);
+                    if (is_array($reqMap) && !empty($reqMap[(string) $payload->npcCharacterId])) {
+                        $lines[] = $this->prompts->get($context, 'bound_freedom_requested');
+                    }
+                    $poisonMap = $this->cache !== null
+                        ? $this->cache->saveGet($context, 'bound_poison_armed', [])
+                        : $context->saveStore()->get('bound_poison_armed', []);
+                    if (is_array($poisonMap) && isset($poisonMap[(string) $payload->npcCharacterId])) {
+                        $lines[] = $this->prompts->render($context, 'bound_poison_armed', [
+                            'poison' => (string) $poisonMap[(string) $payload->npcCharacterId],
+                        ]);
+                    }
+                } catch (Throwable) {
+                    // ignore
                 }
-                $poisonMap = $context->saveStore()->get('bound_poison_armed', []);
-                if (is_array($poisonMap) && isset($poisonMap[(string) $payload->npcCharacterId])) {
-                    $lines[] = $this->prompts->render($context, 'bound_poison_armed', [
-                        'poison' => (string) $poisonMap[(string) $payload->npcCharacterId],
+            }
+            if (self::safeBool($context, 'fertility_enabled', false) && self::safeBool($context, 'fertility_family_enabled', false)) {
+                $agreed = $this->fertilityTracker->getTrainingAgreed($context, $payload->npcCharacterId, $npcName);
+                if ($agreed !== null) {
+                    $tr = trim((string) ($agreed['trade'] ?? ''));
+                    $lines[] = $this->prompts->render($context, 'fmr_training_agreed', [
+                        'trade' => $tr !== '' ? " ({$tr})" : '',
                     ]);
                 }
-            } catch (Throwable) {
-                // ignore
-            }
-            $agreed = $this->fertilityTracker->getTrainingAgreed($context, $payload->npcCharacterId, $npcName);
-            if ($agreed !== null) {
-                $tr = trim((string) ($agreed['trade'] ?? ''));
-                $lines[] = $this->prompts->render($context, 'fmr_training_agreed', [
-                    'trade' => $tr !== '' ? " ({$tr})" : '',
-                ]);
             }
         }
 
@@ -346,8 +381,9 @@ final class IntimacyPromptEngine
         $arousal = 0;
         $isUndressed = false;
         if ($this->arousalTracker !== null && $payload->npcCharacterId !== null) {
-            $decay = (float) self::safeInt($context, 'arousal_decay_per_hour', 15);
-            $arousalState = $this->arousalTracker->getState($context, $payload->npcCharacterId, $npcName, $payload->gamets, $decay);
+            $arousalState = $this->turnCache !== null
+                ? $this->turnCache->get($context, $payload, 'arousal_state', fn (): array => $this->arousalTracker->getState($context, $payload->npcCharacterId, $npcName, $payload->gamets, (float) self::safeInt($context, 'arousal_decay_per_hour', 15)))
+                : $this->arousalTracker->getState($context, $payload->npcCharacterId, $npcName, $payload->gamets, (float) self::safeInt($context, 'arousal_decay_per_hour', 15));
             $arousal = (int) ($arousalState['arousal'] ?? 0);
             $isUndressed = (bool) ($arousalState['is_undressed'] ?? false);
             $tierWarm = (int) ($tuning['arousal_tier_warm'] ?? 30);
@@ -391,17 +427,28 @@ final class IntimacyPromptEngine
                         $nakedGain = max(0, (int) ($tuning['arousal_gain_naked'] ?? 8));
                         $nakedCd = max(0, (int) ($tuning['arousal_naked_cooldown_sec'] ?? ArousalTracker::NAKED_GAIN_COOLDOWN_SEC));
                         if ($nakedGain > 0) {
-                            $this->arousalTracker->addGain(
-                                $context,
-                                $payload->npcCharacterId,
-                                $npcName,
-                                $nakedGain,
-                                $payload->gamets,
-                                $now,
-                                $decay,
-                                'naked',
-                                $nakedCd,
-                            );
+                            if ($this->deferNakedGain !== null) {
+                                ($this->deferNakedGain)([
+                                    'cid' => $payload->npcCharacterId,
+                                    'name' => $npcName,
+                                    'gain' => $nakedGain,
+                                    'gamets' => $payload->gamets,
+                                    'decay' => $decay,
+                                    'cd' => $nakedCd,
+                                ]);
+                            } else {
+                                $this->arousalTracker->addGain(
+                                    $context,
+                                    $payload->npcCharacterId,
+                                    $npcName,
+                                    $nakedGain,
+                                    $payload->gamets,
+                                    $now,
+                                    $decay,
+                                    'naked',
+                                    $nakedCd,
+                                );
+                            }
                         }
                     }
                 } else {
@@ -418,7 +465,9 @@ final class IntimacyPromptEngine
             $wDist = (float) ($tuning['witness_distance_max'] ?? 750);
             $ignoreCreatures = (bool) ($tuning['witness_ignore_creatures'] ?? true);
             $oppMax = max(0, (int) ($tuning['opportunistic_max_witnesses'] ?? 2));
-            $w = SentimentGate::countWitnesses($payload, $context, $payload->npcCharacterId, $npcName, $wDist, $ignoreCreatures);
+            $w = $this->turnCache !== null
+                ? $this->turnCache->get($context, $payload, 'witnesses', fn (): array => SentimentGate::countWitnesses($payload, $context, $payload->npcCharacterId, $npcName, $wDist, $ignoreCreatures))
+                : SentimentGate::countWitnesses($payload, $context, $payload->npcCharacterId, $npcName, $wDist, $ignoreCreatures);
             $witnessCount = $w['count'];
             $privacyBlocked = SentimentGate::isPrivacyBlocked($profile, $witnessCount, $oppMax);
             if ($witnessCount > 0) {
@@ -446,17 +495,29 @@ final class IntimacyPromptEngine
             $hasRole = (bool) ($profile['is_worker'] ?? false) || (bool) ($profile['is_bound'] ?? false);
 
             if ((bool) ($tuning['inject_role_overlays'] ?? true) && !empty($profile['is_worker']) && $this->workerLedger !== null && self::safeBool($context, 'enforce_worker_payment', false)) {
-                $ws = $this->workerLedger->getState(
-                    $context,
-                    $payload->npcCharacterId,
-                    $npcName,
-                    $profile,
-                    $vector,
-                    self::safeBool($context, 'worker_affinity_discounts', true),
-                    self::safeInt($context, 'worker_paid_window_seconds', 900),
-                    $now,
-                    $tuning,
-                );
+                $ws = $this->turnCache !== null
+                    ? $this->turnCache->get($context, $payload, 'worker_state', fn (): array => $this->workerLedger->getState(
+                        $context,
+                        $payload->npcCharacterId,
+                        $npcName,
+                        $profile,
+                        $vector,
+                        self::safeBool($context, 'worker_affinity_discounts', true),
+                        self::safeInt($context, 'worker_paid_window_seconds', 900),
+                        $now,
+                        $tuning,
+                    ))
+                    : $this->workerLedger->getState(
+                        $context,
+                        $payload->npcCharacterId,
+                        $npcName,
+                        $profile,
+                        $vector,
+                        self::safeBool($context, 'worker_affinity_discounts', true),
+                        self::safeInt($context, 'worker_paid_window_seconds', 900),
+                        $now,
+                        $tuning,
+                    );
                 $type = str_replace('_', ' ', (string) ($profile['worker_type'] ?? 'courtesan'));
                 $disc = !empty($ws['discount_applied']) ? " (discounted from {$ws['base_price']}g)" : '';
                 if (($ws['status'] ?? '') === 'paid') {

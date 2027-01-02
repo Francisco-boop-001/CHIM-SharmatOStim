@@ -2,8 +2,8 @@
     "$schema": "https://raw.githubusercontent.com/Dwemer-Dynamics/CHIM/dev/client/docs/plugins/plugin.schema.json",
     "id": "sharmat-ostim",
     "name": "ShARMAT OStim Bridge",
-    "version": "1.0.4",
-    "description": "Living intimacy & substance system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, uploadable 7k+ scene DB, per-NPC sexual personalities & two-tier kinks with LLM auto-generation, afterglow memory, Fertility Mode Reloaded / FMR NG, and Skooma / Moon Sugar / Sleeping Tree Sap with addiction, withdrawal, and native TTS voice FX.",
+    "version": "1.1.0",
+    "description": "Living intimacy, physics & substance system for CHIM 4: sentiment-gated OStim scenes, in-scene direction, 7k+ scene DB with AI descriptions, per-NPC personalities & kinks with background workers, Fertility Mode / FMR NG, Skooma / Sap with TTS FX, CBPC touch/spanking, Devious Devices, and Acheron.",
     "authors": [
         {
             "name": "Francisco-boop-001"
@@ -47,8 +47,19 @@
         "core.action.completed",
         "tts.text",
         "save.loaded",
-        "playthrough.started"
+        "playthrough.started",
+        "plugin.settings.changed"
     ],
+    "workers": {
+        "profile-backfill": {
+            "interval_seconds": 300,
+            "kind": "scheduled"
+        },
+        "scene-descriptions": {
+            "interval_seconds": 600,
+            "kind": "scheduled"
+        }
+    },
     "settings": {
         "enabled": {
             "type": "boolean",
@@ -432,6 +443,79 @@
             "max": 1800,
             "label": "Craving Bark Cooldown Seconds",
             "group": "Skooma & Substances"
+        },
+        "cbpc_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable CBPC Touch Reactions",
+            "group": "Physical & Mods"
+        },
+        "cbpc_flatscreen_allow": {
+            "type": "boolean",
+            "default": false,
+            "label": "Allow CBPC On Flatscreen SE/AE",
+            "description": "Off by default on flatscreen to avoid accidental idle collisions. VR always listens when enabled.",
+            "group": "Physical & Mods"
+        },
+        "cbpc_spank_min_speed": {
+            "type": "number",
+            "default": 1.8,
+            "min": 0.5,
+            "max": 10.0,
+            "step": 0.1,
+            "label": "CBPC Spank Minimum Speed",
+            "group": "Physical & Mods"
+        },
+        "cbpc_reaction_turns": {
+            "type": "boolean",
+            "default": true,
+            "label": "CBPC Reaction Dialogue Turns",
+            "group": "Physical & Mods"
+        },
+        "ddi_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Devious Devices Bridge",
+            "group": "Physical & Mods"
+        },
+        "ddi_gag_mouth_busy": {
+            "type": "boolean",
+            "default": true,
+            "label": "DDI Gag Marks Mouth Busy",
+            "group": "Physical & Mods"
+        },
+        "acheron_enabled": {
+            "type": "boolean",
+            "default": true,
+            "label": "Enable Acheron Defeat Bridge",
+            "group": "Physical & Mods"
+        },
+        "acheron_auto_bind": {
+            "type": "boolean",
+            "default": false,
+            "label": "Acheron Defeat Auto-Binds Adult NPC",
+            "group": "Physical & Mods"
+        },
+        "background_auto_profiling": {
+            "type": "boolean",
+            "default": false,
+            "label": "Background NPC Profile Backfill",
+            "description": "Scheduled CHIM 4 worker that gradually builds intimacy profiles for adult NPCs lacking one.",
+            "group": "Background Workers"
+        },
+        "background_scene_descriptions": {
+            "type": "boolean",
+            "default": false,
+            "label": "Background Scene Descriptions",
+            "description": "Scheduled CHIM 4 worker that generates original AI prose for imported OStim scenes.",
+            "group": "Background Workers"
+        },
+        "scene_desc_llm_connector": {
+            "type": "llm_connector",
+            "default": 0,
+            "label": "Scene Description Model",
+            "description": "Model for batch AI scene descriptions. Defaults to Profile Generator Model or Global.",
+            "group": "Background Workers"
         }
     },
     "actions": {
@@ -1009,6 +1093,42 @@
             "roles": ["initiator", "partner"],
             "visible_to_npcs": true,
             "lifetime_hours": 2
+        },
+        "cbpc_contact": {
+            "description": "A CBPC physics touch, grab, or spank event between the player and an adult NPC.",
+            "fields": {
+                "zone": { "type": "string", "description": "Body zone (breasts, butt, vaginal, etc.)." },
+                "action": { "type": "string", "description": "touch, sustained_touch, grab, spank, or release." },
+                "duration": { "type": "number", "description": "Collision duration in seconds." },
+                "speed": { "type": "number", "description": "Optional impact speed." },
+                "genital": { "type": "boolean", "description": "True for CBPC genital collision events." },
+                "blocked_by": { "type": "string", "description": "Blocking DDI item (belt/bra) if any." }
+            },
+            "roles": ["actor"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 1
+        },
+        "ddi_devices": {
+            "description": "Updated Devious Devices Integration worn-device state for an adult actor.",
+            "fields": {
+                "devices": { "type": "string", "description": "Comma-separated canonical worn DDI device slugs." },
+                "event_kind": { "type": "string", "description": "equipped or removed." },
+                "device_name": { "type": "string", "description": "Display name of changed item." },
+                "gagged": { "type": "boolean", "description": "True when a gag is worn." }
+            },
+            "roles": ["actor"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 12
+        },
+        "acheron_defeat": {
+            "description": "A unique adult hostile NPC was defeated via Acheron.",
+            "fields": {
+                "defeat_type": { "type": "string", "description": "Defeat subtype (e.g. combat_defeat)." },
+                "auto_bound": { "type": "boolean", "description": "True if auto-bind was requested." }
+            },
+            "roles": ["actor"],
+            "visible_to_npcs": true,
+            "lifetime_hours": 6
         }
     }
 }

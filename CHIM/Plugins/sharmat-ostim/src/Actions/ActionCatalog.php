@@ -10,15 +10,18 @@ namespace SharmatOStim\Actions;
 use Chim\Managers\PluginManager\Api\ActionArgument;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use SharmatOStim\ArousalTracker;
+use SharmatOStim\DeviceTracker;
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\PromptRegistry;
+use SharmatOStim\RequestCache;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
 use SharmatOStim\TuningStore;
+use SharmatOStim\TurnEvaluationCache;
 use SharmatOStim\WorkerLedger;
 
 final class ActionCatalog
@@ -110,6 +113,9 @@ final class ActionCatalog
         ?TuningStore $tuning = null,
         ?FertilityLineageReader $lineageReader = null,
         ?FertilityTracker $fertilityTracker = null,
+        ?TurnEvaluationCache $turnCache = null,
+        ?DeviceTracker $deviceTracker = null,
+        ?RequestCache $requestCache = null,
     ): array {
         $optTarget = ActionArgument::string('target', false, 'Name of the partner to interact with (defaults to the player).');
         $reqTarget = ActionArgument::string('target', true, 'Name of the first partner (or player).');
@@ -126,7 +132,7 @@ final class ActionCatalog
         $optArousal = ActionArgument::number('arousal', false, 'Internal arousal level (0 to 100).', 0, 100);
         $optMult = ActionArgument::number('multiplier', false, 'Internal excitement multiplier (0.25 to 3.0).', 0.25, 3.0);
 
-        return [
+        $actions = [
             new SharmatAction(
                 $context, $sentimentGate, $sceneTracker,
                 'StartSex', 'vaginal',
@@ -409,5 +415,11 @@ final class ActionCatalog
                 isInternalOnly: true, arousalTracker: $arousalTracker, workerLedger: $workerLedger, tuning: $tuning,
             ),
         ];
+        if ($turnCache !== null || $deviceTracker !== null || $requestCache !== null) {
+            foreach ($actions as $act) {
+                $act->attachOptimizations($turnCache, $deviceTracker, $requestCache);
+            }
+        }
+        return $actions;
     }
 }

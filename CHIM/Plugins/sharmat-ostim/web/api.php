@@ -9,6 +9,9 @@ declare(strict_types=1);
 use SharmatOStim\Actions\ActionCatalog;
 use SharmatOStim\Actions\SharmatAction;
 use SharmatOStim\ArousalTracker;
+use SharmatOStim\ContactTracker;
+use SharmatOStim\DefeatTracker;
+use SharmatOStim\DeviceTracker;
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityPromptStore;
 use SharmatOStim\FertilityTracker;
@@ -17,7 +20,9 @@ use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileGenerator;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\PromptRegistry;
+use SharmatOStim\RequestCache;
 use SharmatOStim\SceneCatalog;
+use SharmatOStim\SceneDescriptionGenerator;
 use SharmatOStim\SceneImportParser;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaPromptStore;
@@ -25,22 +30,32 @@ use SharmatOStim\SkoomaTracker;
 use SharmatOStim\SpeakStyleStore;
 use SharmatOStim\TuningStore;
 use SharmatOStim\WorkerLedger;
+use SharmatOStim\Workers\ProfileBackfillWorker;
+use SharmatOStim\Workers\SceneDescriptionWorker;
+use Chim\Workers\WorkerLimits;
 
-$catalog = new SceneCatalog();
-$fertilityTracker = new FertilityTracker();
-$fertilityPrompts = new FertilityPromptStore();
-$lineageReader = new FertilityLineageReader();
-$profileStore = new IntimacyProfileStore();
-$intimacyMemory = new IntimacyMemory();
-$styleStore = new SpeakStyleStore();
-$promptRegistry = new PromptRegistry();
-$tuningStore = new TuningStore();
+$requestCache = new RequestCache();
+$catalog = new SceneCatalog($requestCache);
+$fertilityTracker = new FertilityTracker($requestCache);
+$fertilityPrompts = new FertilityPromptStore($requestCache);
+$lineageReader = new FertilityLineageReader($requestCache);
+$profileStore = new IntimacyProfileStore($requestCache);
+$intimacyMemory = new IntimacyMemory($requestCache);
+$styleStore = new SpeakStyleStore($requestCache);
+$promptRegistry = new PromptRegistry($requestCache);
+$tuningStore = new TuningStore($requestCache);
 $profileGenerator = new IntimacyProfileGenerator($profileStore, null, $styleStore, $promptRegistry);
-$skoomaTracker = new SkoomaTracker();
-$skoomaPrompts = new SkoomaPromptStore();
-$arousalTracker = new ArousalTracker();
-$workerLedger = new WorkerLedger();
-$historyLog = new HistoryLog();
+$skoomaTracker = new SkoomaTracker($requestCache);
+$skoomaPrompts = new SkoomaPromptStore($requestCache);
+$arousalTracker = new ArousalTracker($requestCache);
+$workerLedger = new WorkerLedger($requestCache);
+$historyLog = new HistoryLog($requestCache);
+$contactTracker = new ContactTracker($requestCache);
+$deviceTracker = new DeviceTracker($requestCache);
+$defeatTracker = new DefeatTracker($requestCache);
+$sceneDescGenerator = new SceneDescriptionGenerator($catalog, $promptRegistry);
+$profileWorker = new ProfileBackfillWorker($context, $profileStore, $profileGenerator, $requestCache);
+$sceneDescWorker = new SceneDescriptionWorker($context, $catalog, $sceneDescGenerator);
 $action = strtolower(trim((string) ($_GET['action'] ?? 'list')));
 $method = strtoupper($web->method());
 
@@ -247,7 +262,7 @@ try {
     if ($action === 'export_customizations' && $method === 'GET') {
         $bundle = [
             'format' => 'sharmat-ostim-customizations',
-            'version' => '1.0.4',
+            'version' => '1.1.0',
             'exported_at' => gmdate('c'),
             'prompt_overrides' => $promptRegistry->getOverrides($context),
             'tuning_overrides' => $tuningStore->getOverrides($context),
@@ -280,7 +295,7 @@ try {
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename="sharmat-ostim-history.json"');
         header('Cache-Control: no-store');
-        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.0.4', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        echo json_encode(['format' => 'sharmat-ostim-history', 'version' => '1.1.0', 'entries' => $historyLog->exportAll($context)], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
         return;
     }
 
@@ -318,6 +333,46 @@ try {
         $data = $catalog->search($context, $q, $modpack, $source, $page, $perPage);
         $stats = $catalog->stats($context);
         $sendJson(200, ['ok' => true] + $data + ['stats' => $stats]);
+        return;
+    }
+
+    if ($action === 'physical_state' && $method === 'GET') {
+        $tuning = $tuningStore->getAll($context);
+        $sendJson(200, [
+            'ok' => true,
+            'contacts' => $contactTracker->allActive($context, (int) ($tuning['cbpc_ttl_seconds'] ?? ContactTracker::DEFAULT_TTL_SECONDS)),
+            'devices' => $deviceTracker->allActors($context),
+            'defeats' => $defeatTracker->allActive($context, (int) ($tuning['acheron_defeat_ttl_sec'] ?? DefeatTracker::DEFAULT_TTL_SECONDS)),
+            'toggles' => [
+                'cbpc_enabled' => (bool) $context->setting('cbpc_enabled'),
+                'cbpc_flatscreen_allow' => (bool) $context->setting('cbpc_flatscreen_allow'),
+                'ddi_enabled' => (bool) $context->setting('ddi_enabled'),
+                'acheron_enabled' => (bool) $context->setting('acheron_enabled'),
+            ],
+        ]);
+        return;
+    }
+
+    if ($action === 'workers_status' && $method === 'GET') {
+        $sendJson(200, [
+            'ok' => true,
+            'workers' => [
+                [
+                    'name' => $profileWorker->name(),
+                    'description' => $profileWorker->description(),
+                    'enabled' => (bool) $context->setting('background_auto_profiling'),
+                    'pending_units' => $profileWorker->pendingUnits(),
+                ],
+                [
+                    'name' => $sceneDescWorker->name(),
+                    'description' => $sceneDescWorker->description(),
+                    'enabled' => (bool) $context->setting('background_scene_descriptions'),
+                    'pending_units' => $sceneDescWorker->pendingUnits(),
+                ],
+            ],
+            'scene_stats' => $catalog->stats($context),
+            'pending_descriptions' => $catalog->pendingDescriptionCount($context),
+        ]);
         return;
     }
 
@@ -1004,6 +1059,65 @@ try {
             'results' => $results,
             'injections' => $activeInjections,
         ]);
+        return;
+    }
+
+    if ($action === 'physical_clear') {
+        $body = json_decode((string) ($web->body() ?: file_get_contents('php://input')), true) ?? [];
+        $target = strtolower(trim((string) ($body['target'] ?? 'all')));
+        if ($target === 'contacts' || $target === 'all') {
+            $contactTracker->clearAll($context);
+        }
+        if ($target === 'devices' || $target === 'all') {
+            $deviceTracker->clearAll($context);
+        }
+        if ($target === 'defeats' || $target === 'all') {
+            $defeatTracker->clearAll($context);
+        }
+        $sendJson(200, ['ok' => true, 'cleared' => $target]);
+        return;
+    }
+
+    if ($action === 'worker_wake') {
+        $body = json_decode((string) ($web->body() ?: file_get_contents('php://input')), true) ?? [];
+        $name = trim((string) ($body['name'] ?? ''));
+        if (!in_array($name, [ProfileBackfillWorker::NAME, SceneDescriptionWorker::NAME], true)) {
+            $sendJson(400, ['ok' => false, 'error' => 'Unknown worker name.']);
+            return;
+        }
+        $sendJson(200, ['ok' => true, 'worker' => $name, 'woken' => $context->wakeWorker($name)]);
+        return;
+    }
+
+    if ($action === 'worker_run') {
+        $body = json_decode((string) ($web->body() ?: file_get_contents('php://input')), true) ?? [];
+        $name = trim((string) ($body['name'] ?? ''));
+        $maxUnits = max(1, min(10, (int) ($body['max_units'] ?? 3)));
+        $worker = match ($name) {
+            ProfileBackfillWorker::NAME => $profileWorker,
+            SceneDescriptionWorker::NAME => $sceneDescWorker,
+            default => null,
+        };
+        if ($worker === null) {
+            $sendJson(400, ['ok' => false, 'error' => 'Unknown worker name.']);
+            return;
+        }
+        $t0 = hrtime(true);
+        $report = $worker->run(new WorkerLimits($maxUnits, 30, null));
+        $sendJson(200, ['ok' => true, 'report' => $report->toArray((int) round((hrtime(true) - $t0) / 1e6))]);
+        return;
+    }
+
+    if ($action === 'scene_generate') {
+        $body = json_decode((string) ($web->body() ?: file_get_contents('php://input')), true) ?? [];
+        $sceneId = is_string($body['scene_id'] ?? null) ? trim($body['scene_id']) : '';
+        if ($sceneId !== '') {
+            $res = $sceneDescGenerator->generateOne($context, $sceneId, !empty($body['force']));
+            $sendJson(!empty($res['ok']) ? 200 : 400, $res);
+            return;
+        }
+        $limit = max(1, min(10, (int) ($body['limit'] ?? 5)));
+        $sendJson(200, ['ok' => true] + $sceneDescGenerator->generateBatch($context, $limit));
         return;
     }
 

@@ -33,6 +33,10 @@ final class FertilityLineageReader
     /** @var array<string, array{mtime: int, data: array<string, mixed>|null}> */
     private array $jsonCache = [];
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * @return array{found: bool, path: ?string, royal_mode: bool, child_count: int}
      */
@@ -83,7 +87,7 @@ final class FertilityLineageReader
             return [];
         }
 
-        $path = $this->resolvePath($context);
+        $path = $this->resolvePath($context, forceProbe: false, persist: false);
         if ($path === null) {
             return [];
         }
@@ -169,7 +173,7 @@ final class FertilityLineageReader
         if ($needle === '') {
             return null;
         }
-        $path = $this->resolvePath($context);
+        $path = $this->resolvePath($context, forceProbe: false, persist: false);
         if ($path === null) {
             return null;
         }
@@ -191,7 +195,7 @@ final class FertilityLineageReader
         return null;
     }
 
-    public function resolvePath(PluginContext $context, bool $forceProbe = false): ?string
+    public function resolvePath(PluginContext $context, bool $forceProbe = false, bool $persist = true): ?string
     {
         $configured = '';
         try {
@@ -213,7 +217,9 @@ final class FertilityLineageReader
 
         if (!$forceProbe) {
             try {
-                $persisted = $context->globalStore()->get(self::PROBE_CACHE_KEY, null);
+                $persisted = $this->cache !== null
+                    ? $this->cache->globalGet($context, self::PROBE_CACHE_KEY, null)
+                    : $context->globalStore()->get(self::PROBE_CACHE_KEY, null);
                 if (is_array($persisted)) {
                     $checkedAt = (int) ($persisted['checked_at'] ?? 0);
                     if ($checkedAt > 0 && ($now - $checkedAt) < self::PROBE_TTL_SECONDS) {
@@ -245,10 +251,16 @@ final class FertilityLineageReader
         }
 
         $this->cachedPath = $found;
-        try {
-            $context->globalStore()->set(self::PROBE_CACHE_KEY, ['path' => $found, 'checked_at' => $now]);
-        } catch (Throwable) {
-            // Ignore when globalStore is unavailable.
+        if ($persist) {
+            try {
+                if ($this->cache !== null) {
+                    $this->cache->globalSet($context, self::PROBE_CACHE_KEY, ['path' => $found, 'checked_at' => $now]);
+                } else {
+                    $context->globalStore()->set(self::PROBE_CACHE_KEY, ['path' => $found, 'checked_at' => $now]);
+                }
+            } catch (Throwable) {
+                // Ignore when globalStore is unavailable.
+            }
         }
 
         return $found;

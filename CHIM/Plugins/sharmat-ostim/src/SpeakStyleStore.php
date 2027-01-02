@@ -22,6 +22,13 @@ final class SpeakStyleStore
     public const GLOBAL_KEY = 'speak_styles';
     public const SLUG_PATTERN = '/\A[a-z][a-z0-9_-]{1,31}\z/';
 
+    /** @var array<string, array{id: string, label: string, description: string, scene_prompt: string, climax_prompt: string, partner_climax_prompt: string, pillow_talk_prompt: string, builtin: bool}>|null */
+    private static ?array $defaultsCache = null;
+
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * All 20 built-in styles (original 11 + 9 ShARMAT-parity styles including bratty, primal, worshipful, filthy, etc.).
      *
@@ -29,6 +36,9 @@ final class SpeakStyleStore
      */
     public static function defaults(): array
     {
+        if (self::$defaultsCache !== null) {
+            return self::$defaultsCache;
+        }
         $defs = [
             'passionate' => [
                 'label' => 'Passionate',
@@ -196,7 +206,7 @@ final class SpeakStyleStore
         foreach ($defs as $id => $entry) {
             $out[$id] = ['id' => $id] + $entry + ['builtin' => true];
         }
-        return $out;
+        return self::$defaultsCache = $out;
     }
 
     /**
@@ -206,8 +216,23 @@ final class SpeakStyleStore
      */
     public function all(PluginContext $context): array
     {
+        if ($this->cache !== null) {
+            /** @var array<string, array{id: string, label: string, description: string, scene_prompt: string, climax_prompt: string, partner_climax_prompt: string, pillow_talk_prompt: string, builtin: bool}> $all */
+            $all = $this->cache->memo($context, 'derived_global', 'speak_styles_all', fn (): array => $this->loadAll($context));
+            return $all;
+        }
+        return $this->loadAll($context);
+    }
+
+    /**
+     * @return array<string, array{id: string, label: string, description: string, scene_prompt: string, climax_prompt: string, partner_climax_prompt: string, pillow_talk_prompt: string, builtin: bool}>
+     */
+    private function loadAll(PluginContext $context): array
+    {
         $styles = self::defaults();
-        $saved = $context->globalStore()->get(self::GLOBAL_KEY);
+        $saved = $this->cache !== null
+            ? $this->cache->globalGet($context, self::GLOBAL_KEY)
+            : $context->globalStore()->get(self::GLOBAL_KEY);
         if (!is_array($saved)) {
             return $styles;
         }
@@ -264,7 +289,9 @@ final class SpeakStyleStore
 
         $defaults = self::defaults();
         $isBuiltin = isset($defaults[$rawId]);
-        $saved = $context->globalStore()->get(self::GLOBAL_KEY);
+        $saved = $this->cache !== null
+            ? $this->cache->globalGet($context, self::GLOBAL_KEY)
+            : $context->globalStore()->get(self::GLOBAL_KEY);
         $saved = is_array($saved) ? $saved : [];
 
         $existing = is_array($saved[$rawId] ?? null) ? $saved[$rawId] : ($defaults[$rawId] ?? [
@@ -280,7 +307,11 @@ final class SpeakStyleStore
 
         $merged = self::mergeEntry($rawId, $existing, $input, $isBuiltin);
         $saved[$rawId] = $merged;
-        $context->globalStore()->set(self::GLOBAL_KEY, $saved);
+        if ($this->cache !== null) {
+            $this->cache->globalSet($context, self::GLOBAL_KEY, $saved);
+        } else {
+            $context->globalStore()->set(self::GLOBAL_KEY, $saved);
+        }
 
         return $merged;
     }
@@ -291,12 +322,18 @@ final class SpeakStyleStore
     public function deleteStyle(PluginContext $context, string $id): bool
     {
         $slug = strtolower(trim($id));
-        $saved = $context->globalStore()->get(self::GLOBAL_KEY);
+        $saved = $this->cache !== null
+            ? $this->cache->globalGet($context, self::GLOBAL_KEY)
+            : $context->globalStore()->get(self::GLOBAL_KEY);
         if (!is_array($saved) || !array_key_exists($slug, $saved)) {
             return false;
         }
         unset($saved[$slug]);
-        $context->globalStore()->set(self::GLOBAL_KEY, $saved);
+        if ($this->cache !== null) {
+            $this->cache->globalSet($context, self::GLOBAL_KEY, $saved);
+        } else {
+            $context->globalStore()->set(self::GLOBAL_KEY, $saved);
+        }
         return true;
     }
 
@@ -305,7 +342,11 @@ final class SpeakStyleStore
      */
     public function resetAll(PluginContext $context): array
     {
-        $context->globalStore()->set(self::GLOBAL_KEY, []);
+        if ($this->cache !== null) {
+            $this->cache->globalSet($context, self::GLOBAL_KEY, []);
+        } else {
+            $context->globalStore()->set(self::GLOBAL_KEY, []);
+        }
         return self::defaults();
     }
 

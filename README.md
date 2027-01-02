@@ -6,9 +6,33 @@
 
 Brings ShARMAT Alpha's full vision over to **CHIM 4** using the official Plugin API `1.0.0` — no `AIAgent.esp`, no edits to `/opt/chim`.
 
-**Release: [v1.0.4 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.0.4).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.0.4/Chim4SharmatOStim-v1.0.4.zip). Static checks, Caprica bytecode verification, and **559 unit tests** pass.
+**Release: [v1.1.0 — offline-tested, open for community playtesting](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/tag/v1.1.0).** [Download the MO2 ZIP](https://github.com/Francisco-boop-001/CHIM-SharmatOStim/releases/download/v1.1.0/Chim4SharmatOStim-v1.1.0.zip). Static checks, Caprica bytecode verification, hot-path benchmarks, and **615 unit tests** pass.
 
-*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.0.4` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+*This is an independent CHIM 4 rebuild without `AIAgent.esp` or core PHP edits. Because it has been thoroughly verified offline but still needs real Skyrim SE mileage, playtesters are very welcome — if you try `v1.1.0` in game, please open an issue with your `chim.log` lines and what worked or felt off.*
+
+## What is new in v1.1.0
+
+- **Extreme Hot-Path Optimization (`27×` / `12×` faster simulated Postgres, `0` sync writes):**
+  - Shared per-request write-through `RequestCache` with a 1-query `keys('')` negative-miss index (`storeKeys` / `saveStoreKeys`, live Postgres `0.46 ms` / `1.01 ms`) and monotonic `$mutationVersion`.
+  - O(1) lazy `TurnEvaluationCache` shared across all 28 action checks, `filterContextSections()`, and all 4 prompt sections — auto-invalidated on any write.
+  - **Zero** synchronous DB writes during `dialogue.context.sections` (`SkoomaTracker::recordClock(..., persist: false)`, `FertilityLineageReader::resolvePath(..., persist: false)`, and deferred player-naked arousal gains flushed in `onDialogueReplyCompleted()`).
+  - Lazy prompt template loading (skips `SkoomaPromptStore` / `FertilityPromptStore` reads when no actor state applies) and bulk `IN (...)` pre-fetching in `SceneCatalog::upsertBatch()`.
+  - Measured via `tools/bench-hot-path.php --assert-optimized` (`v1.0.5` → `v1.1.0`):
+    - **Out-of-scene:** `213 → 8` reads (`-96.2%`), `2 → 0` writes, `325.5 ms → 12.0 ms` sim Postgres, `2.72 ms → 0.35 ms` PHP p95 (`439 → 49` setting reads).
+    - **In-scene:** `113 → 10` reads (`-91.2%`), `2 → 0` writes, `175.5 ms → 15.0 ms` sim Postgres, `2.12 ms → 0.21 ms` PHP p95.
+- **CBPC Touch / Grab / Spanking Reactions (zero `JContainers`):**
+  - Listens to `CBPCPlayerCollisionWithFemaleEvent`, `CBPCPlayerCollisionWithMaleEvent`, `CBPCPlayerGenitalCollisionWithFemaleEvent`, and `CBPCPlayerGenitalCollisionWithMaleEvent` (auto-enabled on VR, opt-in on flatscreen via `cbpc_flatscreen_allow`).
+  - Zone mapping, spank motion gating, DDI chastity blocking, sentiment-classified reaction tones (`affectionate`, `flustered`, `startled`, `hostile`, `blocked`), cooldowns, and optional short reaction turns.
+- **Devious Devices (`DDI`) + Acheron Defeat Soft-Hooks:**
+  - Soft-bound via `Game.GetModByName` / `Game.GetFormFromFile` (compile-only stubs `Acheron.*` and `zadLibs.*` are **never** shipped; `CHIM_SharmatOStim.esp` stays `487 B` `Skyrim.esm`-only ESL).
+  - 21-device `zadLibs` keyword scan, chastity action gates (`StartSex`, `StartAnalSex`, `StartThreesome`, `StartSelfMasturbation`, `StartTitfuck`), optional gag `SetMouthBusy`, and unique-adult Acheron defeat tracking with optional `acheron_auto_bind`.
+- **Native CHIM 4 Background Workers & AI Scene Descriptions:**
+  - Registers two scheduled `Chim\Workers\WorkerInterface` workers in `plugin.json`: **`profile-backfill`** (`300 s`, with 1-hour failure backoff and minor skipping) and **`scene-descriptions`** (`600 s`).
+  - `SceneDescriptionGenerator` generates original `{actor0}..{actor4}` descriptions respecting the 4-level `profile_gen_intensity` tone selector and protecting `custom` scenes unless forced (persisted with `source='llm_generated'`).
+  - New **Workers & Physical** tab (8th tab) with Wake / Run Small Batch (3) controls and live CBPC / DDI / Acheron state inspector + Clear actions, plus per-row **AI Describe** and **Generate 5 Missing Descriptions** buttons in **OStim Scenes**.
+- **Solo NPC / Skyrim `1.5.97` + `OStim v7-5-0-3` Hardening (rolled in from local `v1.0.5`):**
+  - Replaced `OActorUtil.CreateArray` with `OActorUtil.ToArray(...)` in `ReadSlotActors` & `CompactActors` with non-null guards (fixes `actor_state_refused` / `needs a character with the role initiator` on solo scenes).
+- **Totals in `v1.1.0`:** **28 actions**, **16/16 context event types** (`17` `SendContextEvent` call sites), **32 ModEvents**, **2 background workers**, **105 typed tuning knobs**, **9 prompt categories**, **8-tab Web UI**. No ESP changes from `v0.1.0`.
 
 ## What is new in v1.0.4
 

@@ -23,6 +23,16 @@ final class PromptRegistry
     /** @var array<string, string> In-memory fallback when no globalStore is available. */
     private array $memory = [];
 
+    /** @var array<string, array{category: string, label: string, description: string, placeholders: list<string>, default: string, max_len: int}>|null */
+    private static ?array $catalogCache = null;
+
+    /** @var array<string, string>|null */
+    private static ?array $defaultsCache = null;
+
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Ordered logical categories for the Prompt Studio UI.
      *
@@ -38,7 +48,8 @@ final class PromptRegistry
             ['id' => 'worker', 'label' => 'Paid Worker & Ledger', 'description' => 'Live fee status lines for unpaid, partial, paid, and waived worker sessions.'],
             ['id' => 'turns', 'label' => 'Climax, Barks & Urgent', 'description' => 'Fallback climax instructions, profanity tone cues, Skooma craving barks, and Fertility urgent turns.'],
             ['id' => 'actions', 'label' => 'Action Descriptions', 'description' => 'The exact tool descriptions sent to the LLM — tune when and how NPCs choose each action.'],
-            ['id' => 'generator', 'label' => 'AI Profile Generator', 'description' => 'System prompt used when auto-generating NPC sexual personalities and kinks.'],
+            ['id' => 'physical', 'label' => 'CBPC, DDI & Defeat', 'description' => 'Physical touch/spanking reactions, Devious Devices awareness, and Acheron defeat roleplay cues.'],
+            ['id' => 'generator', 'label' => 'AI Profile & Scene Gen', 'description' => 'System prompts used when generating NPC intimacy profiles and OStim scene descriptions.'],
         ];
     }
 
@@ -49,6 +60,9 @@ final class PromptRegistry
      */
     public static function catalog(): array
     {
+        if (self::$catalogCache !== null) {
+            return self::$catalogCache;
+        }
         $genDefault = <<<TXT
 You are a character designer for an adult Skyrim roleplay simulation.
 Given an NPC's canon/bio details, produce a psychologically believable, distinct intimacy profile as ONE JSON object with NO markdown and NO extra commentary.
@@ -89,7 +103,7 @@ Selected Tone Level ({intensity_level}/4 — {intensity_label}):
 {intensity_guidance}
 TXT;
 
-        return [
+        return self::$catalogCache = [
             // ---- IN-SCENE & LIFECYCLE ----
             'scene_mouth_busy' => [
                 'category' => 'in_scene',
@@ -551,7 +565,136 @@ TXT;
                 'default' => 'Write with raw, filthy, unapologetically crude, visceral adult intensity. Favor profanity_level "explicit", unfiltered dirty-talk cadence, intense or taboo kinks, and unrestrained sex_prompt and climax_style — while keeping the NPC\'s distinct psychology, pride, and adult consent boundaries intact.',
                 'max_len' => 1200,
             ],
+            // ---- physical (CBPC, DDI, Acheron) ----
+            'cbpc_contact_affectionate' => [
+                'category' => 'physical',
+                'label' => 'CBPC Touch — Affectionate',
+                'description' => 'Injected when a warm/trusted partner touches or holds an NPC.',
+                'placeholders' => ['action', 'zone'],
+                'default' => 'The player just made warm physical contact ({action} on your {zone}). Respond naturally with closeness or playful warmth matching your personality.',
+                'max_len' => 600,
+            ],
+            'cbpc_contact_flustered' => [
+                'category' => 'physical',
+                'label' => 'CBPC Touch — Flustered',
+                'description' => 'Injected when a sensitive zone is touched with moderate warmth.',
+                'placeholders' => ['action', 'zone'],
+                'default' => 'The player unexpectedly made contact ({action}) on your {zone}. React with flustered tension — caught off guard, wavering between boldness and modesty.',
+                'max_len' => 600,
+            ],
+            'cbpc_contact_startled' => [
+                'category' => 'physical',
+                'label' => 'CBPC Touch — Startled',
+                'description' => 'Injected when an NPC is touched or spanked without enough warmth.',
+                'placeholders' => ['action', 'zone'],
+                'default' => 'The player suddenly made uninvited contact ({action}) on your {zone}. React startled and assert your personal boundary in character.',
+                'max_len' => 600,
+            ],
+            'cbpc_contact_hostile' => [
+                'category' => 'physical',
+                'label' => 'CBPC Touch — Hostile',
+                'description' => 'Injected when an NPC with high negative sentiment is touched.',
+                'placeholders' => ['action', 'zone'],
+                'default' => 'The player dared to make contact ({action}) on your {zone} despite your hostility toward them. React sharply and angrily.',
+                'max_len' => 600,
+            ],
+            'cbpc_contact_blocked' => [
+                'category' => 'physical',
+                'label' => 'CBPC Touch — Chastity Blocked',
+                'description' => 'Injected when contact is physically blocked by a locked DDI device.',
+                'placeholders' => ['action', 'zone', 'blocked_by'],
+                'default' => 'The player tried a {action} on your {zone}, but your locked {blocked_by} stopped them cold. React to the teasing barrier.',
+                'max_len' => 600,
+            ],
+            'cbpc_reaction_turn' => [
+                'category' => 'physical',
+                'label' => 'CBPC Reactive Bark Instruction',
+                'description' => 'Short turn instruction sent when CBPC reaction turns are enabled.',
+                'placeholders' => ['action', 'zone', 'tone'],
+                'default' => 'React briefly right now in character to the player\'s {action} on your {zone} (tone: {tone}). Keep it crisp and immediate.',
+                'max_len' => 600,
+            ],
+            'ddi_chastity_worn' => [
+                'category' => 'physical',
+                'label' => 'DDI Chastity Worn',
+                'description' => 'Injected when an NPC wears a locked chastity belt or bra.',
+                'placeholders' => ['items'],
+                'default' => 'You are currently wearing a locked {items}, which physically prevents intimate access there until unlocked.',
+                'max_len' => 600,
+            ],
+            'ddi_gag_worn' => [
+                'category' => 'physical',
+                'label' => 'DDI Gag Worn',
+                'description' => 'Injected when an NPC is wearing a Devious Devices gag.',
+                'placeholders' => [],
+                'default' => 'You are wearing a locked gag right now — your speech is muffled, strained, or reduced to clipped murmurs.',
+                'max_len' => 600,
+            ],
+            'ddi_restraints_worn' => [
+                'category' => 'physical',
+                'label' => 'DDI Restraints Worn',
+                'description' => 'Injected when cuffs, armbinders, yokes, or shackles are worn.',
+                'placeholders' => ['items'],
+                'default' => 'You are physically restrained by: {items}. Keep your posture and movement grounded in those limits.',
+                'max_len' => 600,
+            ],
+            'ddi_blindfold_worn' => [
+                'category' => 'physical',
+                'label' => 'DDI Blindfold / Hood Worn',
+                'description' => 'Injected when an NPC cannot see due to a blindfold or hood.',
+                'placeholders' => [],
+                'default' => 'Your vision is blocked by a locked blindfold or hood — rely on sound, breath, and touch alone.',
+                'max_len' => 600,
+            ],
+            'ddi_plugs_worn' => [
+                'category' => 'physical',
+                'label' => 'DDI Plugs / Clamps Worn',
+                'description' => 'Injected when plugs or clamps are worn.',
+                'placeholders' => ['items'],
+                'default' => 'Beneath your clothing you are wearing: {items}, leaving you constantly aware of every shift and step.',
+                'max_len' => 600,
+            ],
+            'ddi_collar_worn' => [
+                'category' => 'physical',
+                'label' => 'DDI Collar Worn',
+                'description' => 'Injected when an NPC wears a locked DDI collar.',
+                'placeholders' => [],
+                'default' => 'You wear a locked collar around your throat, a visible reminder of claim or restraint.',
+                'max_len' => 600,
+            ],
+            'acheron_defeated' => [
+                'category' => 'physical',
+                'label' => 'Acheron Defeated State',
+                'description' => 'Injected after an NPC is defeated by the player via Acheron.',
+                'placeholders' => ['bound_clause'],
+                'default' => 'You were recently defeated in combat by the player and know you are at their mercy{bound_clause}. Stay proud, bitter, wary, or bargaining as fits your character.',
+                'max_len' => 600,
+            ],
+            // ---- scene description generator ----
+            'scene_desc_generator_system' => [
+                'category' => 'generator',
+                'label' => 'Scene Description Generator System Prompt',
+                'description' => 'System prompt used by the batch AI scene description generator and worker.',
+                'placeholders' => ['intensity_level', 'intensity_label', 'intensity_guidance'],
+                'default' => "You write concise, grounded 1-2 sentence animation descriptions for Skyrim OStim scenes.\nAlways write in present tense and refer to participants strictly as {actor0}, {actor1}, etc.\nFocus on concrete physical pose, orientation, furniture, and rhythm.\nDo NOT output markdown, quotes, commentary, or extra labels.\n\nSelected Tone Level ({intensity_level}/4 — {intensity_label}):\n{intensity_guidance}",
+                'max_len' => 1500,
+            ],
         ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function defaultsMap(): array
+    {
+        if (self::$defaultsCache !== null) {
+            return self::$defaultsCache;
+        }
+        $out = [];
+        foreach (self::catalog() as $k => $meta) {
+            $out[$k] = $meta['default'];
+        }
+        return self::$defaultsCache = $out;
     }
 
     /**
@@ -560,7 +703,9 @@ TXT;
     public function getOverrides(PluginContext $context): array
     {
         try {
-            $raw = $context->globalStore()->get(self::STORE_KEY, []);
+            $raw = $this->cache !== null
+                ? $this->cache->globalGet($context, self::STORE_KEY, [])
+                : $context->globalStore()->get(self::STORE_KEY, []);
             if (is_array($raw)) {
                 $out = [];
                 foreach ($raw as $k => $v) {
@@ -577,14 +722,37 @@ TXT;
         return $this->memory;
     }
 
+    /**
+     * @return array<string, string>
+     */
+    public function getAll(PluginContext $context): array
+    {
+        if ($this->cache !== null) {
+            /** @var array<string, string> $merged */
+            $merged = $this->cache->memo($context, 'derived_global', 'prompt_registry_all', function () use ($context): array {
+                $out = self::defaultsMap();
+                foreach ($this->getOverrides($context) as $k => $v) {
+                    if (isset($out[$k]) && trim($v) !== '') {
+                        $out[$k] = $v;
+                    }
+                }
+                return $out;
+            });
+            return $merged;
+        }
+        $out = self::defaultsMap();
+        foreach ($this->getOverrides($context) as $k => $v) {
+            if (isset($out[$k]) && trim($v) !== '') {
+                $out[$k] = $v;
+            }
+        }
+        return $out;
+    }
+
     public function get(PluginContext $context, string $key): string
     {
-        $overrides = $this->getOverrides($context);
-        if (isset($overrides[$key]) && trim($overrides[$key]) !== '') {
-            return $overrides[$key];
-        }
-        $cat = self::catalog();
-        return isset($cat[$key]) ? $cat[$key]['default'] : '';
+        $all = $this->getAll($context);
+        return $all[$key] ?? '';
     }
 
     /**
@@ -699,7 +867,11 @@ TXT;
     {
         $this->memory = $overrides;
         try {
-            $context->globalStore()->set(self::STORE_KEY, $overrides);
+            if ($this->cache !== null) {
+                $this->cache->globalSet($context, self::STORE_KEY, $overrides);
+            } else {
+                $context->globalStore()->set(self::STORE_KEY, $overrides);
+            }
         } catch (Throwable) {
             // No globalStore available in minimal unit tests.
         }

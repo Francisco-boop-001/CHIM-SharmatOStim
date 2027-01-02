@@ -18,20 +18,33 @@ use Chim\Managers\PluginManager\Api\ActionProvider;
 use Chim\Managers\PluginManager\Api\Payload\ContextSectionsPayload;
 use Chim\Managers\PluginManager\Api\PluginContext;
 use SharmatOStim\ArousalTracker;
+use SharmatOStim\DeviceTracker;
 use SharmatOStim\FertilityLineageReader;
 use SharmatOStim\FertilityTracker;
 use SharmatOStim\IntimacyMemory;
 use SharmatOStim\IntimacyProfileStore;
 use SharmatOStim\PromptRegistry;
+use SharmatOStim\RequestCache;
 use SharmatOStim\SceneStateTracker;
 use SharmatOStim\SentimentGate;
 use SharmatOStim\SkoomaTracker;
 use SharmatOStim\TuningStore;
+use SharmatOStim\TurnEvaluationCache;
 use SharmatOStim\WorkerLedger;
 use Throwable;
 
 final class SharmatAction implements ActionProvider
 {
+    private ?TurnEvaluationCache $turnCache = null;
+    private ?DeviceTracker $deviceTracker = null;
+    private ?RequestCache $requestCache = null;
+
+    public function attachOptimizations(?TurnEvaluationCache $turnCache, ?DeviceTracker $deviceTracker, ?RequestCache $requestCache = null): void
+    {
+        $this->turnCache = $turnCache;
+        $this->deviceTracker = $deviceTracker;
+        $this->requestCache = $requestCache;
+    }
     /**
      * @param list<ActionArgument> $arguments
      */
@@ -69,21 +82,24 @@ final class SharmatAction implements ActionProvider
 
     public function description(ContextSectionsPayload $context): ?string
     {
-        if ($this->isInternalOnly) {
+        if ($this->isInternalOnly || $context->npcCharacterId === null) {
             return null;
         }
-        if (!$this->pluginContext->setting('enabled')) {
-            return null;
-        }
-        if ($context->npcCharacterId === null) {
-            return null;
-        }
-
-        if ($this->tuning !== null && !$this->tuning->isActionEnabled($this->pluginContext, $this->wireName)) {
+        $enabled = $this->turnCache !== null
+            ? (bool) $this->turnCache->get($this->pluginContext, $context, 'enabled', fn (): bool => (bool) $this->pluginContext->setting('enabled'))
+            : (bool) $this->pluginContext->setting('enabled');
+        if (!$enabled) {
             return null;
         }
 
-        $tuningMap = $this->tuning !== null ? $this->tuning->getAll($this->pluginContext) : TuningStore::defaults();
+        $tuningMap = $this->turnCache !== null
+            ? $this->turnCache->get($this->pluginContext, $context, 'tuning', fn (): array => $this->tuning !== null ? $this->tuning->getAll($this->pluginContext) : TuningStore::defaults())
+            : ($this->tuning !== null ? $this->tuning->getAll($this->pluginContext) : TuningStore::defaults());
+
+        $toggleKey = 'enable_action_' . $this->wireName;
+        if (array_key_exists($toggleKey, $tuningMap) && !$tuningMap[$toggleKey]) {
+            return null;
+        }
 
         // Strictly non-sexual FMR NG grown-child send-off action.
         if ($this->wireName === 'AgreeToGoTraining') {
@@ -104,20 +120,23 @@ final class SharmatAction implements ActionProvider
             return $this->resolveDescription();
         }
 
-        $activeScene = $this->sceneTracker->findSceneForActor(
-            $this->pluginContext,
-            $context->npcCharacterId,
-            $context->npcName,
-        );
+        // Cheap-first protected minor check before any store/sentiment lookups.
+        $isMinor = $this->turnCache !== null
+            ? (bool) $this->turnCache->get($this->pluginContext, $context, 'is_minor', static fn (): bool => SentimentGate::isProtectedMinorName($context->npcName))
+            : SentimentGate::isProtectedMinorName($context->npcName);
+        if ($isMinor && $this->sentimentCategory !== SentimentGate::CATEGORY_ALWAYS && $this->sentimentCategory !== SentimentGate::CATEGORY_REFUSE) {
+            return null;
+        }
+
+        $activeScene = $this->turnCache !== null
+            ? $this->turnCache->get($this->pluginContext, $context, 'active_scene', fn (): ?array => $this->sceneTracker->findSceneForActor($this->pluginContext, $context->npcCharacterId, $context->npcName))
+            : $this->sceneTracker->findSceneForActor($this->pluginContext, $context->npcCharacterId, $context->npcName);
         $inScene = $activeScene !== null;
 
-        // AcceptSex is available inside a hotkey-started scene awaiting consent, or out-of-scene when require_hotkey_consent is enabled.
+        // AcceptSex is available inside a hotkey-started scene awaiting consent.
         if ($this->wireName === 'AcceptSex') {
             $awaitingHotkey = $inScene && !empty($activeScene['hotkey_started']);
-            if (!$awaitingHotkey) {
-                return null;
-            }
-            if (SentimentGate::isProtectedMinorName($context->npcName)) {
+            if (!$awaitingHotkey || $isMinor) {
                 return null;
             }
             return $this->resolveDescription();
@@ -129,49 +148,99 @@ final class SharmatAction implements ActionProvider
         if ($this->outOfSceneOnly && $inScene) {
             return null;
         }
-        if ($this->isDirectionAction && !(bool) $this->pluginContext->setting('allow_in_scene_direction')) {
+        if ($this->isDirectionAction) {
+            $allowDir = $this->turnCache !== null
+                ? (bool) $this->turnCache->get($this->pluginContext, $context, 'allow_in_scene_direction', fn (): bool => (bool) $this->pluginContext->setting('allow_in_scene_direction'))
+                : (bool) $this->pluginContext->setting('allow_in_scene_direction');
+            if (!$allowDir) {
+                return null;
+            }
+        }
+
+        // DDI chastity belt/bra physical gate (reads cached worn devices only when enabled).
+        if ($this->deviceTracker !== null && !empty($tuningMap['ddi_enforce_chastity_gates'])) {
+            $devices = $this->turnCache !== null
+                ? $this->turnCache->get($this->pluginContext, $context, 'ddi_devices', fn (): array => $this->deviceTracker->getDevices($this->pluginContext, $context->npcCharacterId, $context->npcName))
+                : $this->deviceTracker->getDevices($this->pluginContext, $context->npcCharacterId, $context->npcName);
+            if ($devices !== [] && DeviceTracker::blocksAction($devices, $this->wireName)) {
+                return null;
+            }
+        }
+
+        $profile = null;
+        if ($this->profileStore !== null) {
+            $profOn = $this->turnCache !== null
+                ? (bool) $this->turnCache->get($this->pluginContext, $context, 'profiles_enabled', fn (): bool => (bool) $this->pluginContext->setting('intimacy_profiles_enabled'))
+                : (bool) $this->pluginContext->setting('intimacy_profiles_enabled');
+            if ($profOn) {
+                $profile = $this->turnCache !== null
+                    ? $this->turnCache->get($this->pluginContext, $context, 'profile', fn (): ?array => $this->profileStore->get($this->pluginContext, $context->npcCharacterId))
+                    : $this->profileStore->get($this->pluginContext, $context->npcCharacterId);
+            }
+        }
+
+        // Fast-exit role actions before loading skooma/sentiment/arousal/witnesses/worker.
+        if (in_array($this->wireName, ['GiveFreeService', 'QuitProstitution'], true) && ($profile === null || empty($profile['is_worker']))) {
+            return null;
+        }
+        if (in_array($this->wireName, ['WorshipMaster', 'AskForFreedom', 'AcceptFreedom', 'PoisonMasterFood'], true) && ($profile === null || empty($profile['is_bound']) || $isMinor)) {
+            return null;
+        }
+        if ($this->wireName === 'PoisonMasterFood' && empty($tuningMap['enable_bound_poison'])) {
             return null;
         }
 
-        $profile = ($this->profileStore !== null && (bool) $this->pluginContext->setting('intimacy_profiles_enabled'))
-            ? $this->profileStore->get($this->pluginContext, $context->npcCharacterId)
-            : null;
+        $thresholds = $this->turnCache !== null
+            ? $this->turnCache->get($this->pluginContext, $context, 'thresholds', fn (): array => self::readThresholds($this->pluginContext))
+            : self::readThresholds($this->pluginContext);
+
+        $vector = $this->turnCache !== null
+            ? $this->turnCache->get($this->pluginContext, $context, 'sentiment', fn (): ?array => $this->sentimentGate->vectorFor($context->playthroughId, $context->npcCharacterId, $context->gamets))
+            : $this->sentimentGate->vectorFor($context->playthroughId, $context->npcCharacterId, $context->gamets);
 
         $skoomaStage = 0;
         $bargainBlocked = false;
-        if ($this->skoomaTracker !== null && self::safeBoolSetting($this->pluginContext, 'skooma_enabled', false)) {
-            $skoomaState = $this->skoomaTracker->getActorState(
-                $this->pluginContext,
-                $context->npcCharacterId,
-                (string) ($context->npcName ?? ''),
-                $context->gamets,
-            );
-            $skoomaStage = is_array($skoomaState) ? (int) ($skoomaState['stage'] ?? 0) : 0;
-            $bargainBlocked = is_array($skoomaState) ? (bool) ($skoomaState['bargain_blocked'] ?? false) : false;
+        if ($this->skoomaTracker !== null) {
+            $skOn = $this->turnCache !== null
+                ? (bool) $this->turnCache->get($this->pluginContext, $context, 'skooma_enabled', fn (): bool => self::safeBoolSetting($this->pluginContext, 'skooma_enabled', false))
+                : self::safeBoolSetting($this->pluginContext, 'skooma_enabled', false);
+            if ($skOn) {
+                $skoomaState = $this->turnCache !== null
+                    ? $this->turnCache->get($this->pluginContext, $context, 'skooma_state', fn (): ?array => $this->skoomaTracker->getActorState($this->pluginContext, $context->npcCharacterId, (string) ($context->npcName ?? ''), $context->gamets))
+                    : $this->skoomaTracker->getActorState($this->pluginContext, $context->npcCharacterId, (string) ($context->npcName ?? ''), $context->gamets);
+                $skoomaStage = is_array($skoomaState) ? (int) ($skoomaState['stage'] ?? 0) : 0;
+                $bargainBlocked = is_array($skoomaState) ? (bool) ($skoomaState['bargain_blocked'] ?? false) : false;
+            }
         }
-
-        $thresholds = self::readThresholds($this->pluginContext);
-        $vector = $this->sentimentGate->vectorFor($context->playthroughId, $context->npcCharacterId, $context->gamets);
 
         // Special visibility rules for worker waiver / quit actions.
         if ($this->wireName === 'GiveFreeService') {
-            if ($profile === null || empty($profile['is_worker'])) {
-                return null;
-            }
             if ($this->workerLedger === null) {
                 return null;
             }
-            $ws = $this->workerLedger->getState(
-                $this->pluginContext,
-                $context->npcCharacterId,
-                $context->npcName,
-                $profile,
-                $vector,
-                self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
-                self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
-                0,
-                $tuningMap,
-            );
+            $ws = $this->turnCache !== null
+                ? $this->turnCache->get($this->pluginContext, $context, 'worker_state', fn (): array => $this->workerLedger->getState(
+                    $this->pluginContext,
+                    $context->npcCharacterId,
+                    $context->npcName,
+                    $profile,
+                    $vector,
+                    self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
+                    self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+                    0,
+                    $tuningMap,
+                ))
+                : $this->workerLedger->getState(
+                    $this->pluginContext,
+                    $context->npcCharacterId,
+                    $context->npcName,
+                    $profile,
+                    $vector,
+                    self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
+                    self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+                    0,
+                    $tuningMap,
+                );
             if ((int) $ws['effective_price'] <= 0 || !empty($ws['can_proceed'])) {
                 return null;
             }
@@ -183,9 +252,6 @@ final class SharmatAction implements ActionProvider
             return $this->resolveDescription();
         }
         if ($this->wireName === 'QuitProstitution') {
-            if ($profile === null || empty($profile['is_worker'])) {
-                return null;
-            }
             $love = (int) ($vector['Love'] ?? 0);
             $aff = (int) ($vector['Affection'] ?? 0);
             $quitLove = (int) ($tuningMap['worker_quit_min_love'] ?? 80);
@@ -193,17 +259,29 @@ final class SharmatAction implements ActionProvider
             return ($love >= $quitLove && $aff >= $quitAff) ? $this->resolveDescription() : null;
         }
 
-        // Vampire-only blood-feeding gate (checks profile flag or NPC bio/race mentions).
+        // Vampire-only blood-feeding gate (checks profile flag or cached NPC bio/race mentions).
         if ($this->wireName === 'DrinkBlood') {
             $isVamp = !empty($profile['is_vampire']);
             if (!$isVamp) {
-                try {
-                    $npcInfo = $this->pluginContext->core()->npcs()->get($context->npcCharacterId);
-                    $hay = strtolower(json_encode($npcInfo) ?: '');
-                    $isVamp = str_contains($hay, 'vampire');
-                } catch (Throwable) {
-                    $isVamp = false;
-                }
+                $isVamp = $this->turnCache !== null
+                    ? (bool) $this->turnCache->get($this->pluginContext, $context, 'is_vampire_bio', function () use ($context): bool {
+                        try {
+                            $npcInfo = $this->pluginContext->core()->npcs()->get($context->npcCharacterId);
+                            $hay = strtolower(json_encode($npcInfo) ?: '');
+                            return str_contains($hay, 'vampire');
+                        } catch (Throwable) {
+                            return false;
+                        }
+                    })
+                    : (function () use ($context): bool {
+                        try {
+                            $npcInfo = $this->pluginContext->core()->npcs()->get($context->npcCharacterId);
+                            $hay = strtolower(json_encode($npcInfo) ?: '');
+                            return str_contains($hay, 'vampire');
+                        } catch (Throwable) {
+                            return false;
+                        }
+                    })();
             }
             if (!$isVamp) {
                 return null;
@@ -212,9 +290,6 @@ final class SharmatAction implements ActionProvider
 
         // Bound-role action visibility (v1.0.0)
         if (in_array($this->wireName, ['WorshipMaster', 'AskForFreedom', 'AcceptFreedom', 'PoisonMasterFood'], true)) {
-            if ($profile === null || empty($profile['is_bound']) || SentimentGate::isProtectedMinorName($context->npcName)) {
-                return null;
-            }
             $maxNeg = $vector !== null ? max(
                 (int) ($vector['Distrust'] ?? 0),
                 (int) ($vector['Resentment'] ?? 0),
@@ -235,7 +310,9 @@ final class SharmatAction implements ActionProvider
             if ($this->wireName === 'AcceptFreedom') {
                 $requested = false;
                 try {
-                    $reqMap = $this->pluginContext->saveStore()->get('bound_freedom_requested', []);
+                    $reqMap = $this->requestCache !== null
+                        ? $this->requestCache->saveGet($this->pluginContext, 'bound_freedom_requested', [])
+                        : $this->pluginContext->saveStore()->get('bound_freedom_requested', []);
                     $requested = is_array($reqMap) && !empty($reqMap[(string) $context->npcCharacterId]);
                 } catch (Throwable) {
                     $requested = false;
@@ -243,9 +320,6 @@ final class SharmatAction implements ActionProvider
                 return ($requested || ($love >= 80 && $trust >= 75)) ? $this->resolveDescription() : null;
             }
             if ($this->wireName === 'PoisonMasterFood') {
-                if (empty($tuningMap['enable_bound_poison'])) {
-                    return null;
-                }
                 $minPoisonNeg = (int) ($tuningMap['bound_poison_min_neg'] ?? 70);
                 return $maxNeg >= $minPoisonNeg ? $this->resolveDescription() : null;
             }
@@ -253,37 +327,62 @@ final class SharmatAction implements ActionProvider
 
         $arousal = 0;
         if ($this->arousalTracker !== null && $thresholds['enable_arousal_warmup']) {
-            $decay = (float) self::safeIntSetting($this->pluginContext, 'arousal_decay_per_hour', 15);
-            $ast = $this->arousalTracker->getState($this->pluginContext, $context->npcCharacterId, $context->npcName, $context->gamets, $decay);
+            $ast = $this->turnCache !== null
+                ? $this->turnCache->get($this->pluginContext, $context, 'arousal_state', function () use ($context): array {
+                    $decay = (float) self::safeIntSetting($this->pluginContext, 'arousal_decay_per_hour', 15);
+                    return $this->arousalTracker->getState($this->pluginContext, $context->npcCharacterId, $context->npcName, $context->gamets, $decay);
+                })
+                : $this->arousalTracker->getState($this->pluginContext, $context->npcCharacterId, $context->npcName, $context->gamets, (float) self::safeIntSetting($this->pluginContext, 'arousal_decay_per_hour', 15));
             $arousal = (int) ($ast['arousal'] ?? 0);
         }
 
         $witnessCount = 0;
         if ($thresholds['enforce_privacy_witnesses']) {
-            $w = SentimentGate::countWitnesses(
-                $context,
-                $this->pluginContext,
-                $context->npcCharacterId,
-                $context->npcName,
-                (float) ($tuningMap['witness_distance_max'] ?? 750),
-                (bool) ($tuningMap['witness_ignore_creatures'] ?? true),
-            );
+            $w = $this->turnCache !== null
+                ? $this->turnCache->get($this->pluginContext, $context, 'witnesses', fn (): array => SentimentGate::countWitnesses(
+                    $context,
+                    $this->pluginContext,
+                    $context->npcCharacterId,
+                    $context->npcName,
+                    (float) ($tuningMap['witness_distance_max'] ?? 750),
+                    (bool) ($tuningMap['witness_ignore_creatures'] ?? true),
+                ))
+                : SentimentGate::countWitnesses(
+                    $context,
+                    $this->pluginContext,
+                    $context->npcCharacterId,
+                    $context->npcName,
+                    (float) ($tuningMap['witness_distance_max'] ?? 750),
+                    (bool) ($tuningMap['witness_ignore_creatures'] ?? true),
+                );
             $witnessCount = $w['count'];
         }
 
         $workerUnpaidBlock = false;
         if ($thresholds['enforce_worker_payment'] && $profile !== null && !empty($profile['is_worker']) && $this->workerLedger !== null) {
-            $ws = $this->workerLedger->getState(
-                $this->pluginContext,
-                $context->npcCharacterId,
-                $context->npcName,
-                $profile,
-                $vector,
-                self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
-                self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
-                0,
-                $tuningMap,
-            );
+            $ws = $this->turnCache !== null
+                ? $this->turnCache->get($this->pluginContext, $context, 'worker_state', fn (): array => $this->workerLedger->getState(
+                    $this->pluginContext,
+                    $context->npcCharacterId,
+                    $context->npcName,
+                    $profile,
+                    $vector,
+                    self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
+                    self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+                    0,
+                    $tuningMap,
+                ))
+                : $this->workerLedger->getState(
+                    $this->pluginContext,
+                    $context->npcCharacterId,
+                    $context->npcName,
+                    $profile,
+                    $vector,
+                    self::safeBoolSetting($this->pluginContext, 'worker_affinity_discounts', true),
+                    self::safeIntSetting($this->pluginContext, 'worker_paid_window_seconds', 900),
+                    0,
+                    $tuningMap,
+                );
             $workerUnpaidBlock = empty($ws['can_proceed']);
         }
 

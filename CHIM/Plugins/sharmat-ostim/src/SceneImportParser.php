@@ -279,7 +279,7 @@ final class SceneImportParser
         if (isset($item['scene_id']) && is_string($item['scene_id']) && trim($item['scene_id']) !== '') {
             $sceneId = self::cleanText($item['scene_id'], 160);
             $source = is_string($item['source'] ?? null) ? strtolower(trim($item['source'])) : 'imported_ostim';
-            if (!in_array($source, ['custom', 'imported_map', 'imported_ostim', 'imported_csv', 'merged'], true)) {
+            if (!in_array($source, ['custom', 'imported_map', 'imported_ostim', 'imported_csv', 'merged', 'llm_generated'], true)) {
                 $source = 'imported_ostim';
             }
 

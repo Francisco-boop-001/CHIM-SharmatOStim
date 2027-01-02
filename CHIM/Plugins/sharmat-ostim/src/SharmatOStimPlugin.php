@@ -25,7 +25,10 @@ use Chim\Managers\PluginManager\Api\PluginContext;
 use Chim\Managers\PluginManager\Api\PluginInterface;
 use Chim\Managers\PluginManager\Api\PluginRegistrar;
 use Chim\Managers\PluginManager\Api\PluginRoute;
+use Chim\Workers\WorkerLimits;
 use SharmatOStim\Actions\ActionCatalog;
+use SharmatOStim\Workers\ProfileBackfillWorker;
+use SharmatOStim\Workers\SceneDescriptionWorker;
 use Throwable;
 
 final class SharmatOStimPlugin implements PluginInterface
@@ -45,6 +48,12 @@ final class SharmatOStimPlugin implements PluginInterface
     public const EVENT_FERTILITY_BABY_LOSS = 'plugin.sharmat-ostim.fertility_baby_loss';
     public const EVENT_FERTILITY_TRAGEDY = 'plugin.sharmat-ostim.fertility_tragedy';
 
+    public const EVENT_CBPC_CONTACT = 'plugin.sharmat-ostim.cbpc_contact';
+    public const EVENT_DDI_DEVICES = 'plugin.sharmat-ostim.ddi_devices';
+    public const EVENT_ACHERON_DEFEAT = 'plugin.sharmat-ostim.acheron_defeat';
+
+    private RequestCache $cache;
+    private TurnEvaluationCache $turnCache;
     private SentimentGate $sentimentGate;
     private SceneStateTracker $sceneTracker;
     private SceneCatalog $sceneCatalog;
@@ -63,9 +72,19 @@ final class SharmatOStimPlugin implements PluginInterface
     private PromptRegistry $promptRegistry;
     private TuningStore $tuningStore;
     private HistoryLog $historyLog;
+    private ContactTracker $contactTracker;
+    private DeviceTracker $deviceTracker;
+    private DefeatTracker $defeatTracker;
+    private SceneDescriptionGenerator $sceneDescGenerator;
 
     /** @var array<string, mixed>|null Active NPC Skooma state correlated within the current dialogue HTTP request for tts.text. */
     private ?array $activeTurnSkoomaState = null;
+
+    /** @var list<array<string, mixed>> Deferred arousal gains queued during dialogue.context.sections. */
+    private array $pendingNakedGains = [];
+
+    private ?ProfileBackfillWorker $profileWorker = null;
+    private ?SceneDescriptionWorker $sceneDescWorker = null;
 
     public function __construct(
         ?SentimentGate $sentimentGate = null,
@@ -86,22 +105,52 @@ final class SharmatOStimPlugin implements PluginInterface
         ?PromptRegistry $promptRegistry = null,
         ?TuningStore $tuningStore = null,
         ?HistoryLog $historyLog = null,
+        ?RequestCache $cache = null,
+        ?TurnEvaluationCache $turnCache = null,
+        ?ContactTracker $contactTracker = null,
+        ?DeviceTracker $deviceTracker = null,
+        ?DefeatTracker $defeatTracker = null,
+        ?SceneDescriptionGenerator $sceneDescGenerator = null,
     ) {
-        $this->styleStore = $styleStore ?? new SpeakStyleStore();
-        $this->arousalTracker = $arousalTracker ?? new ArousalTracker();
-        $this->workerLedger = $workerLedger ?? new WorkerLedger();
-        $this->promptRegistry = $promptRegistry ?? new PromptRegistry();
-        $this->tuningStore = $tuningStore ?? new TuningStore();
-        $this->historyLog = $historyLog ?? new HistoryLog();
+        $this->cache = $cache ?? new RequestCache();
+        $hasExternalUncachedStores = $cache === null && (
+            $sceneTracker !== null
+            || $fertilityTracker !== null
+            || $fertilityPrompts !== null
+            || $profileStore !== null
+            || $intimacyMemory !== null
+            || $skoomaTracker !== null
+            || $skoomaPrompts !== null
+            || $styleStore !== null
+            || $arousalTracker !== null
+            || $workerLedger !== null
+            || $promptRegistry !== null
+            || $tuningStore !== null
+            || $historyLog !== null
+            || $contactTracker !== null
+            || $deviceTracker !== null
+            || $defeatTracker !== null
+        );
+        $this->turnCache = $turnCache ?? new TurnEvaluationCache($this->cache);
+        $this->styleStore = $styleStore ?? new SpeakStyleStore($this->cache);
+        $this->arousalTracker = $arousalTracker ?? new ArousalTracker($this->cache);
+        $this->workerLedger = $workerLedger ?? new WorkerLedger($this->cache);
+        $this->promptRegistry = $promptRegistry ?? new PromptRegistry($this->cache);
+        $this->tuningStore = $tuningStore ?? new TuningStore($this->cache);
+        $this->historyLog = $historyLog ?? new HistoryLog($this->cache);
         $this->sentimentGate = $sentimentGate ?? new SentimentGate();
-        $this->sceneTracker = $sceneTracker ?? new SceneStateTracker();
-        $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog();
-        $this->fertilityTracker = $fertilityTracker ?? new FertilityTracker();
-        $this->fertilityPrompts = $fertilityPrompts ?? new FertilityPromptStore();
-        $this->lineageReader = $lineageReader ?? new FertilityLineageReader();
-        $this->profileStore = $profileStore ?? new IntimacyProfileStore();
-        $this->intimacyMemory = $intimacyMemory ?? new IntimacyMemory();
+        $this->sceneTracker = $sceneTracker ?? new SceneStateTracker($this->cache);
+        $this->sceneCatalog = $sceneCatalog ?? new SceneCatalog($this->cache);
+        $this->fertilityTracker = $fertilityTracker ?? new FertilityTracker($this->cache);
+        $this->fertilityPrompts = $fertilityPrompts ?? new FertilityPromptStore($this->cache);
+        $this->lineageReader = $lineageReader ?? new FertilityLineageReader($this->cache);
+        $this->profileStore = $profileStore ?? new IntimacyProfileStore($this->cache);
+        $this->intimacyMemory = $intimacyMemory ?? new IntimacyMemory($this->cache);
         $this->profileGenerator = $profileGenerator ?? new IntimacyProfileGenerator($this->profileStore, null, $this->styleStore, $this->promptRegistry);
+        $this->contactTracker = $contactTracker ?? new ContactTracker($this->cache);
+        $this->deviceTracker = $deviceTracker ?? new DeviceTracker($this->cache);
+        $this->defeatTracker = $defeatTracker ?? new DefeatTracker($this->cache);
+        $this->sceneDescGenerator = $sceneDescGenerator ?? new SceneDescriptionGenerator($this->sceneCatalog, $this->promptRegistry);
         $this->promptEngine = $promptEngine ?? new IntimacyPromptEngine(
             $this->sceneTracker,
             $this->sceneCatalog,
@@ -116,8 +165,27 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->promptRegistry,
             $this->tuningStore,
         );
-        $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker();
-        $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore();
+        if (!$hasExternalUncachedStores || $turnCache !== null) {
+            $this->promptEngine->attachOptimizations(
+                $this->cache,
+                $this->turnCache,
+                function (array $gain): void {
+                    $this->pendingNakedGains[] = $gain;
+                },
+            );
+        }
+        $this->skoomaTracker = $skoomaTracker ?? new SkoomaTracker($this->cache);
+        $this->skoomaPrompts = $skoomaPrompts ?? new SkoomaPromptStore($this->cache);
+        $this->useTurnCache = !$hasExternalUncachedStores || $turnCache !== null;
+    }
+
+    private bool $useTurnCache = true;
+
+    public function flushCaches(?PluginContext $context = null): void
+    {
+        $this->cache->flushAll($context);
+        $this->turnCache->invalidate();
+        $this->sentimentGate->flushCache();
     }
 
     public function register(PluginRegistrar $registrar): void
@@ -137,6 +205,9 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->tuningStore,
             $this->lineageReader,
             $this->fertilityTracker,
+            $this->useTurnCache ? $this->turnCache : null,
+            $this->deviceTracker,
+            $this->useTurnCache ? $this->cache : null,
         ) as $action) {
             $registrar->action($action);
         }
@@ -164,6 +235,17 @@ final class SharmatOStimPlugin implements PluginInterface
             fn (ContextSectionsPayload $payload): array => $this->skoomaPromptLines($context, $payload),
             after: 'character',
         );
+
+        $registrar->promptSection(
+            'sharmat_physical_state',
+            fn (ContextSectionsPayload $payload): array => $this->physicalPromptLines($context, $payload),
+            after: 'character',
+        );
+
+        $this->profileWorker = new ProfileBackfillWorker($context, $this->profileStore, $this->profileGenerator, $this->cache);
+        $this->sceneDescWorker = new SceneDescriptionWorker($context, $this->sceneCatalog, $this->sceneDescGenerator);
+        $registrar->worker($this->profileWorker);
+        $registrar->worker($this->sceneDescWorker);
 
         $registrar->filter(
             Hooks::TTS_TEXT,
@@ -200,10 +282,25 @@ final class SharmatOStimPlugin implements PluginInterface
             fn (DialogueReplyCompletedEvent $event): mixed => $this->onDialogueReplyCompleted($context, $event),
         );
 
-        // save.loaded clears transient OStim scene locks only; pregnancy, intimacy memory & skooma persist across save loads.
+        $registrar->on(
+            Hooks::PLUGIN_SETTINGS_CHANGED,
+            function () use ($context): void {
+                $this->cache->flushGlobal($context);
+                $this->turnCache->invalidate();
+            },
+        );
+
+        // save.loaded clears transient OStim scene locks and CBPC contacts only; pregnancy, intimacy memory, devices & skooma persist across save loads.
         $registrar->on(
             Hooks::SAVE_LOADED,
-            fn (): mixed => $this->sceneTracker->clearAll($context),
+            function () use ($context): void {
+                $this->sceneTracker->clearAll($context);
+                $this->contactTracker->clearAll($context);
+                $this->pendingNakedGains = [];
+                $this->cache->flushSave($context);
+                $this->turnCache->invalidate();
+                $this->sentimentGate->flushCache();
+            },
         );
 
         $registrar->on(
@@ -216,6 +313,13 @@ final class SharmatOStimPlugin implements PluginInterface
                 $this->arousalTracker->clearAll($context);
                 $this->workerLedger->clearAll($context);
                 $this->historyLog->clearAll($context);
+                $this->contactTracker->clearAll($context);
+                $this->deviceTracker->clearAll($context);
+                $this->defeatTracker->clearAll($context);
+                $this->pendingNakedGains = [];
+                $this->cache->flushSave($context);
+                $this->turnCache->invalidate();
+                $this->sentimentGate->flushCache();
             },
         );
 
@@ -228,6 +332,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $this->registerPromptRoutes($registrar, $context);
         $this->registerTuningRoutes($registrar, $context);
         $this->registerHistoryRoutes($registrar, $context);
+        $this->registerPhysicalAndWorkerRoutes($registrar, $context);
     }
 
     /**
@@ -240,6 +345,28 @@ final class SharmatOStimPlugin implements PluginInterface
             return null;
         }
         $cid = $event->npcCharacterId;
+        // Flush any deferred player-naked arousal gains queued during dialogue.context.sections.
+        if ($this->pendingNakedGains !== []) {
+            $queued = $this->pendingNakedGains;
+            $this->pendingNakedGains = [];
+            foreach ($queued as $gain) {
+                $gCid = (int) ($gain['character_id'] ?? 0);
+                if ($gCid <= 0) {
+                    continue;
+                }
+                $this->arousalTracker->addGain(
+                    $context,
+                    $gCid,
+                    (string) ($gain['name'] ?? ''),
+                    (int) ($gain['delta'] ?? 0),
+                    (int) ($gain['gamets'] ?? 0),
+                    (int) ($gain['now'] ?? $nowUnix),
+                    (float) ($gain['decay'] ?? 15.0),
+                    (string) ($gain['source'] ?? 'naked'),
+                    (int) ($gain['cooldown'] ?? 0),
+                );
+            }
+        }
         if ($cid === null || $cid <= 0) {
             return null;
         }
@@ -266,10 +393,10 @@ final class SharmatOStimPlugin implements PluginInterface
             $penalty = abs($this->tuningStore->getInt($context, 'arousal_refusal_penalty', 25));
             $this->arousalTracker->addGain($context, $cid, '', -$penalty, $event->gamets, $nowUnix);
         } elseif ($chosenAction === 'AskForFreedom') {
-            $map = $context->saveStore()->get('bound_freedom_requested', []);
+            $map = $this->cache->saveGet($context, 'bound_freedom_requested', []);
             if (!is_array($map)) { $map = []; }
             $map[(string) $cid] = $nowUnix > 0 ? $nowUnix : time();
-            $context->saveStore()->set('bound_freedom_requested', $map);
+            $this->cache->saveSet($context, 'bound_freedom_requested', $map);
             $this->historyLog->record($context, ['kind' => 'bound_freedom_requested', 'actors' => [(string) ($event->data['character'] ?? ('NPC #' . $cid))], 'summary' => 'Asked for freedom from bond.', 'gamets' => $event->gamets], $nowUnix);
         } elseif ($chosenAction === 'AcceptFreedom') {
             $prof = $this->profileStore->get($context, $cid);
@@ -278,16 +405,16 @@ final class SharmatOStimPlugin implements PluginInterface
                 $prof['source'] = 'user';
                 $this->profileStore->save($context, $cid, $prof, forceOverwriteUser: true, nowUnix: $nowUnix);
             }
-            $map = $context->saveStore()->get('bound_freedom_requested', []);
-            if (is_array($map)) { unset($map[(string) $cid]); $context->saveStore()->set('bound_freedom_requested', $map); }
-            $pmap = $context->saveStore()->get('bound_poison_armed', []);
-            if (is_array($pmap)) { unset($pmap[(string) $cid]); $context->saveStore()->set('bound_poison_armed', $pmap); }
+            $map = $this->cache->saveGet($context, 'bound_freedom_requested', []);
+            if (is_array($map)) { unset($map[(string) $cid]); $this->cache->saveSet($context, 'bound_freedom_requested', $map); }
+            $pmap = $this->cache->saveGet($context, 'bound_poison_armed', []);
+            if (is_array($pmap)) { unset($pmap[(string) $cid]); $this->cache->saveSet($context, 'bound_poison_armed', $pmap); }
             $this->historyLog->record($context, ['kind' => 'bound_freed', 'actors' => [(string) ($event->data['character'] ?? ('NPC #' . $cid))], 'summary' => 'Accepted freedom and left bound dynamic.', 'gamets' => $event->gamets], $nowUnix);
         } elseif ($chosenAction === 'PoisonMasterFood') {
-            $pmap = $context->saveStore()->get('bound_poison_armed', []);
+            $pmap = $this->cache->saveGet($context, 'bound_poison_armed', []);
             if (!is_array($pmap)) { $pmap = []; }
             $pmap[(string) $cid] = is_string($event->data['poison_type'] ?? null) && trim($event->data['poison_type']) !== '' ? trim($event->data['poison_type']) : 'nightshade';
-            $context->saveStore()->set('bound_poison_armed', $pmap);
+            $this->cache->saveSet($context, 'bound_poison_armed', $pmap);
             $this->historyLog->record($context, ['kind' => 'bound_poison', 'actors' => [(string) ($event->data['character'] ?? ('NPC #' . $cid))], 'summary' => 'Armed poison trap: ' . $pmap[(string) $cid], 'gamets' => $event->gamets], $nowUnix);
         } elseif ($chosenAction === 'WorshipMaster') {
             $this->historyLog->record($context, ['kind' => 'bound_worship', 'actors' => [(string) ($event->data['character'] ?? ('NPC #' . $cid))], 'summary' => 'Knelt in devotion.', 'gamets' => $event->gamets], $nowUnix);
@@ -369,7 +496,9 @@ final class SharmatOStimPlugin implements PluginInterface
         if ($this->profileStore->get($context, $cid) !== null) {
             return null;
         }
-        return $this->profileGenerator->generate($context, $cid, force: false, nowUnix: $nowUnix);
+        $res = $this->profileGenerator->generate($context, $cid, force: false, nowUnix: $nowUnix);
+        $this->turnCache->invalidate();
+        return $res;
     }
 
     private function registerSceneRoutes(PluginRegistrar $registrar, PluginContext $context): void
@@ -432,6 +561,23 @@ final class SharmatOStimPlugin implements PluginInterface
                 }
                 $deleted = $this->sceneCatalog->deleteOne($context, $sceneId);
                 return new ApiResponse($deleted ? 200 : 404, ['ok' => $deleted, 'deleted' => $deleted]);
+            } catch (Throwable $e) {
+                return new ApiResponse(500, ['ok' => false, 'error' => $e->getMessage()]);
+            }
+        });
+
+        $registrar->route('POST', 'scenes/generate', function (PluginRoute $route) use ($context): ApiResponse {
+            try {
+                $body = $route->json() ?? [];
+                $sceneId = is_string($body['scene_id'] ?? null) ? trim($body['scene_id']) : '';
+                if ($sceneId !== '') {
+                    $force = !empty($body['force']);
+                    $res = $this->sceneDescGenerator->generateOne($context, $sceneId, $force);
+                    return new ApiResponse(!empty($res['ok']) ? 200 : 400, $res);
+                }
+                $limit = max(1, min(10, (int) ($body['limit'] ?? 5)));
+                $res = $this->sceneDescGenerator->generateBatch($context, $limit);
+                return new ApiResponse(200, ['ok' => true] + $res);
             } catch (Throwable $e) {
                 return new ApiResponse(500, ['ok' => false, 'error' => $e->getMessage()]);
             }
@@ -704,23 +850,38 @@ final class SharmatOStimPlugin implements PluginInterface
     {
         $this->activeTurnSkoomaState = null;
 
-        if (!$context->setting('enabled') || $payload->npcCharacterId === null) {
+        if ($payload->npcCharacterId === null) {
+            return $payload;
+        }
+        $enabled = (bool) $this->turnCache->get($context, $payload, 'enabled', static fn (): bool => (bool) $context->setting('enabled'));
+        if (!$enabled) {
             return $payload;
         }
 
-        if ($context->setting('skooma_enabled') && !SentimentGate::isProtectedMinorName($payload->npcName)) {
-            $this->skoomaTracker->recordClock($context, $payload->gamets);
-            $state = $this->skoomaTracker->getActorState(
+        $skoomaOn = (bool) $this->turnCache->get($context, $payload, 'skooma_enabled', static fn (): bool => (bool) $context->setting('skooma_enabled'));
+        if ($skoomaOn && !SentimentGate::isProtectedMinorName($payload->npcName)) {
+            $this->skoomaTracker->recordClock($context, $payload->gamets, persist: false);
+            $state = $this->turnCache->get(
                 $context,
-                $payload->npcCharacterId,
-                (string) ($payload->npcName ?? ''),
-                $payload->gamets,
+                $payload,
+                'skooma_state',
+                fn (): ?array => $this->skoomaTracker->getActorState(
+                    $context,
+                    $payload->npcCharacterId,
+                    (string) ($payload->npcName ?? ''),
+                    $payload->gamets,
+                ),
             );
-            $this->activeTurnSkoomaState = ($state !== null && (int) ($state['stage'] ?? 0) > 0) ? $state : null;
+            $this->activeTurnSkoomaState = (is_array($state) && (int) ($state['stage'] ?? 0) > 0) ? $state : null;
         }
 
-        $inScene = $this->sceneTracker->isActorInScene($context, $payload->npcCharacterId, $payload->npcName);
-        if ($inScene) {
+        $activeScene = $this->turnCache->get(
+            $context,
+            $payload,
+            'active_scene',
+            fn (): ?array => $this->sceneTracker->findSceneForActor($context, $payload->npcCharacterId, (string) ($payload->npcName ?? '')),
+        );
+        if ($activeScene !== null) {
             return $payload->withoutActions(ActionCatalog::IN_SCENE_HIDDEN);
         }
 
@@ -747,7 +908,15 @@ final class SharmatOStimPlugin implements PluginInterface
      */
     public function skoomaPromptLines(PluginContext $context, ContextSectionsPayload $payload, int $nowUnix = 0): array
     {
-        if (!$context->setting('enabled') || !$context->setting('skooma_enabled') || $payload->npcCharacterId === null) {
+        if ($payload->npcCharacterId === null) {
+            return [];
+        }
+        $enabled = (bool) $this->turnCache->get($context, $payload, 'enabled', static fn (): bool => (bool) $context->setting('enabled'));
+        if (!$enabled) {
+            return [];
+        }
+        $skoomaOn = (bool) $this->turnCache->get($context, $payload, 'skooma_enabled', static fn (): bool => (bool) $context->setting('skooma_enabled'));
+        if (!$skoomaOn) {
             return [];
         }
         $npcName = trim((string) ($payload->npcName ?? ''));
@@ -755,16 +924,32 @@ final class SharmatOStimPlugin implements PluginInterface
             return [];
         }
 
-        $this->skoomaTracker->recordClock($context, $payload->gamets);
+        $this->skoomaTracker->recordClock($context, $payload->gamets, persist: false);
+        $state = $this->turnCache->get(
+            $context,
+            $payload,
+            'skooma_state',
+            fn (): ?array => $this->skoomaTracker->getActorState($context, $payload->npcCharacterId, $npcName, $payload->gamets, $nowUnix),
+        );
+        $npcStage = is_array($state) ? (int) ($state['stage'] ?? 0) : 0;
+        $bargainStatus = is_array($state) ? (string) ($state['bargain_status'] ?? 'none') : 'none';
+        $bargainItem = is_array($state) ? (string) ($state['bargain_item'] ?? 'skooma') : 'skooma';
+
+        $playerState = null;
+        if ((bool) $context->setting('skooma_player_awareness')) {
+            $playerState = $this->skoomaTracker->getPlayerState($context, $payload->gamets, $nowUnix);
+        }
+        $playerActive = $playerState !== null && (int) ($playerState['stage'] ?? 0) >= 1;
+
+        // Lazy-gate: skip loading skooma prompt template overrides when neither NPC nor player has active state.
+        if ($npcStage < 1 && $bargainStatus === 'none' && !$playerActive) {
+            return [];
+        }
+
         $templates = $this->skoomaPrompts->getAll($context);
         $lines = [];
 
-        $state = $this->skoomaTracker->getActorState($context, $payload->npcCharacterId, $npcName, $payload->gamets, $nowUnix);
-        $npcStage = $state !== null ? (int) ($state['stage'] ?? 0) : 0;
-        $bargainStatus = $state !== null ? (string) ($state['bargain_status'] ?? 'none') : 'none';
-        $bargainItem = $state !== null ? (string) ($state['bargain_item'] ?? 'skooma') : 'skooma';
-
-        if ($npcStage >= 1 && $state !== null) {
+        if ($npcStage >= 1 && is_array($state)) {
             $vars = [
                 'substance' => (string) ($state['substance_label'] ?? 'Skooma'),
                 'hours_left' => (string) ($state['hours_left'] ?? 0),
@@ -789,16 +974,13 @@ final class SharmatOStimPlugin implements PluginInterface
             $lines[] = SkoomaPromptStore::render($templates['skooma_bargain_stiffed'], ['item' => $bargainItem]);
         }
 
-        if ((bool) $context->setting('skooma_player_awareness')) {
-            $playerState = $this->skoomaTracker->getPlayerState($context, $payload->gamets, $nowUnix);
-            if ($playerState !== null && (int) ($playerState['stage'] ?? 0) >= 1) {
-                $lines[] = SkoomaPromptStore::render($templates['skooma_player_high'], [
-                    'substance' => (string) ($playerState['substance_label'] ?? 'Skooma'),
-                    'hours_left' => (string) ($playerState['hours_left'] ?? 0),
-                ]);
-                if ($npcStage >= 3) {
-                    $lines[] = $this->promptRegistry->get($context, 'skooma_player_high_craving');
-                }
+        if ($playerActive && $playerState !== null) {
+            $lines[] = SkoomaPromptStore::render($templates['skooma_player_high'], [
+                'substance' => (string) ($playerState['substance_label'] ?? 'Skooma'),
+                'hours_left' => (string) ($playerState['hours_left'] ?? 0),
+            ]);
+            if ($npcStage >= 3) {
+                $lines[] = $this->promptRegistry->get($context, 'skooma_player_high_craving');
             }
         }
 
@@ -823,7 +1005,11 @@ final class SharmatOStimPlugin implements PluginInterface
      */
     public function fertilityPromptLines(PluginContext $context, ContextSectionsPayload $payload, int $nowUnix = 0): array
     {
-        if (!$context->setting('enabled') || !$context->setting('fertility_enabled') || $payload->npcCharacterId === null) {
+        if ($payload->npcCharacterId === null) {
+            return [];
+        }
+        $enabled = (bool) $this->turnCache->get($context, $payload, 'enabled', static fn (): bool => (bool) $context->setting('enabled'));
+        if (!$enabled || !$context->setting('fertility_enabled')) {
             return [];
         }
 
@@ -833,14 +1019,27 @@ final class SharmatOStimPlugin implements PluginInterface
             return [];
         }
         $playerName = 'the player';
-        $templates = $this->fertilityPrompts->getAll($context);
         $window = max(60, min(21600, (int) $context->setting('fertility_event_window_seconds')));
         $cycleEnabled = (bool) $context->setting('fertility_cycle_prompts');
         $tragedyEnabled = (bool) $context->setting('fertility_tragedy_enabled');
         $familyEnabled = (bool) $context->setting('fertility_family_enabled');
 
-        $lines = [];
         $state = $this->fertilityTracker->findActorState($context, $payload->npcCharacterId, $npcName);
+        $tragedy = ($tragedyEnabled && $state === null) ? $this->fertilityTracker->recentTragedy($context) : null;
+        $hasActiveTragedy = $tragedy !== null
+            && ($now - (int) ($tragedy['at'] ?? 0)) <= ($window * 4)
+            && trim((string) ($tragedy['summary'] ?? '')) !== '';
+        $famLines = $familyEnabled
+            ? $this->lineageReader->describeForNpc($context, $npcName, $playerName, $this->fertilityPrompts)
+            : [];
+
+        // Lazy-gate: skip loading fertility prompt template overrides when nothing applies to this NPC.
+        if ($state === null && !$hasActiveTragedy) {
+            return $famLines;
+        }
+
+        $templates = $this->fertilityPrompts->getAll($context);
+        $lines = [];
 
         if ($state !== null) {
             $stage = (string) ($state['stage'] ?? 'cleared');
@@ -904,23 +1103,94 @@ final class SharmatOStimPlugin implements PluginInterface
             }
         }
 
-        if ($tragedyEnabled && $state === null) {
-            $tragedy = $this->fertilityTracker->recentTragedy($context);
-            if ($tragedy !== null && ($now - (int) ($tragedy['at'] ?? 0)) <= ($window * 4)) {
-                $summary = trim((string) ($tragedy['summary'] ?? ''));
-                if ($summary !== '') {
-                    $lines[] = FertilityPromptStore::render($templates['event_tragedy'], [
-                        'npc' => $npcName,
-                        'player' => $playerName,
-                        'cause' => $summary,
-                    ]);
+        if ($hasActiveTragedy && $tragedy !== null) {
+            $lines[] = FertilityPromptStore::render($templates['event_tragedy'], [
+                'npc' => $npcName,
+                'player' => $playerName,
+                'cause' => trim((string) ($tragedy['summary'] ?? '')),
+            ]);
+        }
+
+        foreach ($famLines as $famLine) {
+            $lines[] = $famLine;
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Injects CBPC physics contact, Devious Devices worn-state, and Acheron defeat prompt lines.
+     *
+     * @return list<string>
+     */
+    public function physicalPromptLines(PluginContext $context, ContextSectionsPayload $payload, int $nowUnix = 0): array
+    {
+        if ($payload->npcCharacterId === null) {
+            return [];
+        }
+        $enabled = (bool) $this->turnCache->get($context, $payload, 'enabled', static fn (): bool => (bool) $context->setting('enabled'));
+        if (!$enabled) {
+            return [];
+        }
+        $npcName = trim((string) ($payload->npcName ?? ''));
+        if (SentimentGate::isProtectedMinorName($npcName)) {
+            return [];
+        }
+
+        $tuning = $this->turnCache->get($context, $payload, 'tuning', fn (): array => $this->tuningStore->getAll($context));
+        $lines = [];
+
+        if (self::safeBool($context, 'cbpc_enabled', true)) {
+            $ttl = max(5, min(300, (int) ($tuning['cbpc_ttl_seconds'] ?? ContactTracker::DEFAULT_TTL_SECONDS)));
+            $contact = $this->contactTracker->findActive($context, $payload->npcCharacterId, $npcName, $ttl, $nowUnix);
+            if ($contact !== null) {
+                $zone = (string) ($contact['zone'] ?? 'body');
+                $action = (string) ($contact['action'] ?? 'touch');
+                $blockedBy = (string) ($contact['blocked_by'] ?? '');
+                $vector = $this->turnCache->get(
+                    $context,
+                    $payload,
+                    'sentiment',
+                    fn (): ?array => $this->sentimentGate->vectorFor($payload->playthroughId, $payload->npcCharacterId, $payload->gamets),
+                );
+                $tone = ContactTracker::classifyReaction(is_array($vector) ? $vector : null, $zone, $action, $blockedBy);
+                $tplKey = match ($tone) {
+                    'blocked' => 'cbpc_contact_blocked',
+                    'hostile' => 'cbpc_contact_hostile',
+                    'affectionate' => 'cbpc_contact_affectionate',
+                    'flustered' => 'cbpc_contact_flustered',
+                    default => 'cbpc_contact_startled',
+                };
+                $lines[] = $this->promptRegistry->render($context, $tplKey, [
+                    'action' => str_replace('_', ' ', $action),
+                    'zone' => $zone,
+                    'blocked_by' => $blockedBy,
+                ]);
+            }
+        }
+
+        if (self::safeBool($context, 'ddi_enabled', true)) {
+            $devices = $this->turnCache->get(
+                $context,
+                $payload,
+                'ddi_devices',
+                fn (): array => $this->deviceTracker->getDevices($context, $payload->npcCharacterId, $npcName),
+            );
+            if (is_array($devices) && $devices !== []) {
+                foreach (DeviceTracker::promptLines($devices, $context, $this->promptRegistry) as $line) {
+                    $lines[] = $line;
                 }
             }
         }
 
-        if ($familyEnabled) {
-            foreach ($this->lineageReader->describeForNpc($context, $npcName, $playerName, $this->fertilityPrompts) as $famLine) {
-                $lines[] = $famLine;
+        if (self::safeBool($context, 'acheron_enabled', true)) {
+            $ttl = max(60, min(86400, (int) ($tuning['acheron_defeat_ttl_sec'] ?? DefeatTracker::DEFAULT_TTL_SECONDS)));
+            $defeat = $this->defeatTracker->findActive($context, $payload->npcCharacterId, $npcName, $ttl, $nowUnix);
+            if ($defeat !== null) {
+                $boundClause = !empty($defeat['auto_bound']) ? ' and bound as their captive' : '';
+                $lines[] = $this->promptRegistry->render($context, 'acheron_defeated', [
+                    'bound_clause' => $boundClause,
+                ]);
             }
         }
 
@@ -962,6 +1232,7 @@ final class SharmatOStimPlugin implements PluginInterface
             } elseif ($payload->action === 'PutOnClothes') {
                 $this->arousalTracker->setUndressed($context, $cid, '', false);
             }
+            $this->turnCache->invalidate();
             return $payload;
         }
         if ($payload->status !== 'failed') {
@@ -1178,6 +1449,7 @@ final class SharmatOStimPlugin implements PluginInterface
             self::EVENT_SCENE_ENDED => $this->sceneTracker->recordSceneEnded($context, $payload->event),
             default => null,
         };
+        $this->turnCache->invalidate();
 
         return $payload;
     }
@@ -1258,6 +1530,9 @@ final class SharmatOStimPlugin implements PluginInterface
             self::EVENT_FERTILITY_BABY_STRESS => $this->fertilityTracker->recordBabyStress($context, $ev, $nowUnix),
             self::EVENT_FERTILITY_BABY_LOSS => $this->fertilityTracker->recordBabyLoss($context, $ev, $nowUnix),
             self::EVENT_FERTILITY_TRAGEDY => $this->fertilityTracker->recordTragedy($context, $ev, $nowUnix),
+            self::EVENT_CBPC_CONTACT => $this->handleCbpcContactEvent($context, $ev, $nowUnix),
+            self::EVENT_DDI_DEVICES => $this->handleDdiDevicesEvent($context, $ev, $nowUnix),
+            self::EVENT_ACHERON_DEFEAT => $this->handleAcheronDefeatEvent($context, $ev, $nowUnix),
             'npc.action', 'player.action' => $this->handleSubstanceContextEvent(
                 $context,
                 $event->eventType,
@@ -1269,6 +1544,7 @@ final class SharmatOStimPlugin implements PluginInterface
             ),
             default => null,
         };
+        $this->turnCache->invalidate();
     }
 
     /**
@@ -1565,7 +1841,7 @@ final class SharmatOStimPlugin implements PluginInterface
         $registrar->route('GET', 'customizations/export', function () use ($context): ApiResponse {
             return new ApiResponse(200, [
                 'ok' => true,
-                'version' => '1.0.4',
+                'version' => '1.1.0',
                 'exported_at' => gmdate('c'),
                 'prompt_overrides' => $this->promptRegistry->getOverrides($context),
                 'tuning_overrides' => $this->tuningStore->getOverrides($context),
@@ -1760,6 +2036,231 @@ final class SharmatOStimPlugin implements PluginInterface
             $this->historyLog->clearAll($context);
             return new ApiResponse(200, ['ok' => true, 'cleared' => true]);
         });
+    }
+
+    /**
+     * Registers REST routes for physical integrations (CBPC/DDI/Acheron) and native background workers.
+     */
+    private function registerPhysicalAndWorkerRoutes(PluginRegistrar $registrar, PluginContext $context): void
+    {
+        $registrar->route('GET', 'physical/state', function () use ($context): ApiResponse {
+            $tuning = $this->tuningStore->getAll($context);
+            return new ApiResponse(200, [
+                'ok' => true,
+                'contacts' => $this->contactTracker->allActive($context, (int) ($tuning['cbpc_ttl_seconds'] ?? ContactTracker::DEFAULT_TTL_SECONDS)),
+                'devices' => $this->deviceTracker->allActors($context),
+                'defeats' => $this->defeatTracker->allActive($context, (int) ($tuning['acheron_defeat_ttl_sec'] ?? DefeatTracker::DEFAULT_TTL_SECONDS)),
+            ]);
+        });
+
+        $registrar->route('POST', 'physical/clear', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json() ?? [];
+            $target = strtolower(trim((string) ($body['target'] ?? 'all')));
+            if ($target === 'contacts' || $target === 'all') {
+                $this->contactTracker->clearAll($context);
+            }
+            if ($target === 'devices' || $target === 'all') {
+                $this->deviceTracker->clearAll($context);
+            }
+            if ($target === 'defeats' || $target === 'all') {
+                $this->defeatTracker->clearAll($context);
+            }
+            return new ApiResponse(200, ['ok' => true, 'cleared' => $target]);
+        });
+
+        $registrar->route('GET', 'workers/status', function () use ($context): ApiResponse {
+            $pWorker = $this->profileWorker ?? new ProfileBackfillWorker($context, $this->profileStore, $this->profileGenerator, $this->cache);
+            $sWorker = $this->sceneDescWorker ?? new SceneDescriptionWorker($context, $this->sceneCatalog, $this->sceneDescGenerator);
+            return new ApiResponse(200, [
+                'ok' => true,
+                'workers' => [
+                    [
+                        'name' => $pWorker->name(),
+                        'description' => $pWorker->description(),
+                        'enabled' => self::safeBool($context, 'background_auto_profiling', false),
+                        'pending_units' => $pWorker->pendingUnits(),
+                    ],
+                    [
+                        'name' => $sWorker->name(),
+                        'description' => $sWorker->description(),
+                        'enabled' => self::safeBool($context, 'background_scene_descriptions', false),
+                        'pending_units' => $sWorker->pendingUnits(),
+                    ],
+                ],
+                'scene_stats' => $this->sceneCatalog->stats($context),
+            ]);
+        });
+
+        $registrar->route('POST', 'workers/wake', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json() ?? [];
+            $name = trim((string) ($body['name'] ?? ''));
+            if (!in_array($name, [ProfileBackfillWorker::NAME, SceneDescriptionWorker::NAME], true)) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Unknown worker name.']);
+            }
+            $woke = $context->wakeWorker($name);
+            return new ApiResponse(200, ['ok' => true, 'worker' => $name, 'woken' => $woke]);
+        });
+
+        $registrar->route('POST', 'workers/run', function (PluginRoute $route) use ($context): ApiResponse {
+            $body = $route->json() ?? [];
+            $name = trim((string) ($body['name'] ?? ''));
+            $maxUnits = max(1, min(10, (int) ($body['max_units'] ?? 3)));
+            $limits = new WorkerLimits($maxUnits, 30, null);
+            $t0 = hrtime(true);
+            $worker = match ($name) {
+                ProfileBackfillWorker::NAME => $this->profileWorker ?? new ProfileBackfillWorker($context, $this->profileStore, $this->profileGenerator, $this->cache),
+                SceneDescriptionWorker::NAME => $this->sceneDescWorker ?? new SceneDescriptionWorker($context, $this->sceneCatalog, $this->sceneDescGenerator),
+                default => null,
+            };
+            if ($worker === null) {
+                return new ApiResponse(400, ['ok' => false, 'error' => 'Unknown worker name.']);
+            }
+            $report = $worker->run($limits);
+            $durationMs = (int) round((hrtime(true) - $t0) / 1e6);
+            return new ApiResponse(200, ['ok' => true, 'report' => $report->toArray($durationMs)]);
+        });
+    }
+
+    /**
+     * @param array<string, mixed> $ev
+     */
+    private function handleCbpcContactEvent(PluginContext $context, array $ev, int $nowUnix = 0): void
+    {
+        if (!self::safeBool($context, 'cbpc_enabled', true)) {
+            return;
+        }
+        $entries = $this->nonPlayerEntries($ev);
+        if ($entries === []) {
+            return;
+        }
+        [$cid, $name] = $entries[0];
+        $payload = is_array($ev['payload'] ?? null) ? $ev['payload'] : [];
+        $tuning = $this->tuningStore->getAll($context);
+        $minSpeed = 1.8;
+        try {
+            $minSpeed = max(0.5, (float) $context->setting('cbpc_spank_min_speed'));
+        } catch (Throwable) {
+            // default
+        }
+        $ttl = max(5, min(300, (int) ($tuning['cbpc_ttl_seconds'] ?? ContactTracker::DEFAULT_TTL_SECONDS)));
+        $entry = $this->contactTracker->record($context, $cid, $name, $payload, $minSpeed, $ttl, $nowUnix);
+        if ($entry === null) {
+            return;
+        }
+
+        $gamets = (int) ($ev['gamets'] ?? 0);
+        if (!empty($entry['sensitive']) && self::safeBool($context, 'enable_arousal_warmup', true)) {
+            $gain = max(0, (int) ($tuning['cbpc_arousal_gain_sensitive'] ?? 6));
+            if ($gain > 0) {
+                $decay = 15.0;
+                try {
+                    $decay = (float) max(0, min(60, (int) $context->setting('arousal_decay_per_hour')));
+                } catch (Throwable) {
+                    // default
+                }
+                $this->arousalTracker->addGain($context, $cid, $name, $gain, $gamets, $nowUnix, $decay, 'cbpc', 10);
+            }
+        }
+
+        $this->historyLog->record($context, [
+            'kind' => 'cbpc_contact',
+            'gamets' => $gamets,
+            'actors' => [$name],
+            'summary' => sprintf('CBPC %s on %s%s', (string) $entry['action'], (string) $entry['zone'], $entry['blocked_by'] !== '' ? " (blocked by {$entry['blocked_by']})" : ''),
+        ], $nowUnix);
+
+        if (self::safeBool($context, 'cbpc_reaction_turns', true) && $cid > 0 && !$this->sceneTracker->isActorInScene($context, $cid, $name)) {
+            $cooldown = max(5, min(300, (int) ($tuning['cbpc_reaction_cooldown_sec'] ?? 15)));
+            if ($this->contactTracker->canTriggerReactionTurn($context, $cid, $cooldown, $nowUnix)) {
+                $vector = $this->sentimentGate->vectorFor((string) ($ev['playthrough_id'] ?? ''), $cid, $gamets);
+                $tone = ContactTracker::classifyReaction($vector, (string) $entry['zone'], (string) $entry['action'], (string) $entry['blocked_by']);
+                $inst = $this->promptRegistry->render($context, 'cbpc_reaction_turn', [
+                    'action' => str_replace('_', ' ', (string) $entry['action']),
+                    'zone' => (string) $entry['zone'],
+                    'tone' => $tone,
+                ]);
+                try {
+                    $context->game()->startTurn($cid, $inst, [
+                        'length' => GameService::SHORT,
+                        'max_words' => 22,
+                    ]);
+                    $this->contactTracker->markReactionTurn($context, $cid, $nowUnix);
+                } catch (Throwable $e) {
+                    $this->logStartTurnFailure($context, 'cbpc_contact', $cid, $e);
+                }
+            }
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $ev
+     */
+    private function handleDdiDevicesEvent(PluginContext $context, array $ev, int $nowUnix = 0): void
+    {
+        if (!self::safeBool($context, 'ddi_enabled', true)) {
+            return;
+        }
+        $entries = $this->nonPlayerEntries($ev);
+        if ($entries === []) {
+            return;
+        }
+        [$cid, $name] = $entries[0];
+        $payload = is_array($ev['payload'] ?? null) ? $ev['payload'] : [];
+        $devices = $this->deviceTracker->record($context, $cid, $name, $payload['devices'] ?? '', $nowUnix);
+        $this->historyLog->record($context, [
+            'kind' => 'ddi_devices',
+            'gamets' => (int) ($ev['gamets'] ?? 0),
+            'actors' => [$name],
+            'summary' => sprintf(
+                'DDI %s: %s (worn: %s)',
+                (string) ($payload['event_kind'] ?? 'updated'),
+                (string) ($payload['device_name'] ?? 'device'),
+                $devices !== [] ? implode(', ', $devices) : 'none',
+            ),
+        ], $nowUnix);
+    }
+
+    /**
+     * @param array<string, mixed> $ev
+     */
+    private function handleAcheronDefeatEvent(PluginContext $context, array $ev, int $nowUnix = 0): void
+    {
+        if (!self::safeBool($context, 'acheron_enabled', true)) {
+            return;
+        }
+        $entries = $this->nonPlayerEntries($ev);
+        if ($entries === []) {
+            return;
+        }
+        [$cid, $name] = $entries[0];
+        $payload = is_array($ev['payload'] ?? null) ? $ev['payload'] : [];
+        $autoBind = self::safeBool($context, 'acheron_auto_bind', false) || !empty($payload['auto_bound']);
+        $rec = $this->defeatTracker->record($context, $cid, $name, $autoBind, $nowUnix);
+        if ($rec === null) {
+            return;
+        }
+        if ($autoBind && $cid > 0) {
+            $prof = $this->profileStore->get($context, $cid) ?? IntimacyProfileStore::defaults();
+            if (empty($prof['is_bound'])) {
+                $prof['is_bound'] = true;
+                $this->profileStore->save($context, $cid, $prof, forceOverwriteUser: false, nowUnix: $nowUnix);
+            }
+        }
+        $this->historyLog->record($context, [
+            'kind' => 'acheron_defeat',
+            'gamets' => (int) ($ev['gamets'] ?? 0),
+            'actors' => [$name],
+            'summary' => 'Acheron defeat recorded' . ($autoBind ? ' (auto-bound).' : '.'),
+        ], $nowUnix);
+    }
+
+    private static function safeBool(PluginContext $context, string $key, bool $default): bool
+    {
+        try {
+            return (bool) $context->setting($key);
+        } catch (Throwable) {
+            return $default;
+        }
     }
 
     /**

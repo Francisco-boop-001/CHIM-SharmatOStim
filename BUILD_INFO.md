@@ -1,19 +1,24 @@
-# Build Info — ShARMAT/OStim, Fertility & Skooma for CHIM 4 (v1.0.4)
+# Build Info — ShARMAT/OStim, Fertility & Skooma for CHIM 4 (v1.1.0)
 
-- **Build Date:** 2027-01-01
+- **Build Date:** 2027-01-02
 - **Repository:** https://github.com/Francisco-boop-001/CHIM-SharmatOStim
 - **Plugin ID:** sharmat-ostim (CHIM 4 Plugin API ^1.0.0, Game API Level 1)
 - **Mod-Folder Sync Path:** CHIM/Plugins/sharmat-ostim/
-- **Server Plugin folder_hash:** 551e0594627d2d59e6fcc45a2cc3cf8bb15d8e910cfe2ea40da2c88880b41963
-- **Server Plugin Validation:** php -l (0 errors across 26 plugin files + test runner), node --check on web/index.php & web/npc.php embedded JS, plugins.php pack (0 warnings, 31 files, 1109375 bytes), 559/559 unit tests passed (strict FakeGameService matching HostGameService rules, two-stage game.event.received -> game.event.recorded lifecycle, CSV participants/mouth_busy_names parsing, scene_ended dedup, SyncExcitement action guard, and web/api.php test_bark fix)
-- **Database Migration:** migrations/0001_create_scenes.sql (+ .down.sql), validated by PluginMigrator::problemsIn()
+- **Server Plugin folder_hash:** b81191b2dfb6c8927355720ca657ea547309c936bcbbb97008517a3a75c3f3f3
+- **Server Plugin Validation:** `php -l` (0 errors across 34 plugin PHP files), `node --check` on `web/index.php` (92,385 B) & `web/npc.php` (18,361 B) embedded JS, `plugins.php pack` (0 warnings, 39 files, 1,249,750 bytes), **`615/615` unit tests passed** (`tools/test-server-plugin.php`), `ManifestReader` (`plugin.json` = 39,870 / 65,536 B, 16 event types, 28 actions, 2 workers, 11 hooks), `PluginHookCheck` `{"errors":[],"warnings":[]}`, `PluginSettings::labelWarnings` `[]`
+- **Hot-Path Benchmark (`tools/bench-hot-path.php --assert-optimized`):** PASSED
+  - Out-of-scene: `213 → 8` reads (`-96.2%`), `2 → 0` sync writes, `325.5 ms → 12.0 ms` sim Postgres, `2.723 ms → 0.346 ms` PHP p95 (`439 → 49` setting reads)
+  - In-scene: `113 → 10` reads (`-91.2%`), `2 → 0` sync writes, `175.5 ms → 15.0 ms` sim Postgres, `2.122 ms → 0.210 ms` PHP p95
+  - Live read-only Postgres (`DwemerAI4Skyrim3`): `scenes` 7,217 rows (lookup `0.257 ms`), `core_plugin_store` `keys('')` (`0.460 ms`), `core_plugin_save_store` `keys('')` (`1.011 ms`)
+- **Background Workers:** `profile-backfill` (300 s scheduled), `scene-descriptions` (600 s scheduled), implementing `Chim\Workers\WorkerInterface`
+- **Database Migration:** `migrations/0001_create_scenes.sql` (+ `.down.sql`), validated by `PluginMigrator::problemsIn()`
 - **Cover Image:** `assets/cover.png` (960×540 PNG, wired into `plugin.json` `"image"` for CHIM 4's Server Plugins card and embedded in README)
-- **Web UI Pages:** PrismaUI-first CHIM 4 native obsidian/amber/gold redesign (v1.0.3+) with `PrismaUI` / `Standard` scale toggle, live-first tab order (`NPC Profiles` default), auto-sized inline NPC editor (no double scrollbars), and full 7-tab feature set across web/index.php + web/npc.php + web/api.php
-- **ESL Plugin:** CHIM_SharmatOStim.esp (487 bytes, SHA-256: 35343BA13D810BF41E13A57B1E4272779A27EBF0E8ED919C06579903739E09DC, unchanged from v0.1.0)
-  - Masters: Skyrim.esm (sole master)
-  - Flags: 0x00000200 (ESL), FormVersion: 44, HEDR: 1.70
-  - Records: 1 QUST (0x01000800), 0 WRLD/CELL/NAVM/LAND
-  - Verified with Mutagen 0.52.0 overlay readback and independent raw struct parser
-- **Papyrus Scripts:** v1.0.4 (Caprica 0.3.0-workspace, 0 errors / 0 warnings in 768 ms, verify_pex_bytecode.py v1.0.4 PASSED: 0 CAST <array> None, 26/26 ModEvents, 13/13 context event types / 14 SendContextEvent call sites, 0 AIAgent* code refs; adds mid-save-safe `_threadLastEndedAt` dedup before latent teardown calls and early Return in `HandleSceneChanged` after `EmitSceneStarted`)
-- **Omitted Intentionally:** CHIM_API.pex, CHIM_API.psc, OSLArousedNative.psc (compile-only soft binding stub); no third-party scene prose or drug prompts bundled
-- **Status:** Offline-tested v1.0.4 local package (live Skyrim SE + CHIM 4.0.3 / PrismaUI verification ahead; not yet pushed to GitHub)
+- **Web UI Pages:** PrismaUI-first CHIM 4 native obsidian/amber/gold redesign with `PrismaUI` / `Standard` scale toggle, live-first **8-tab** layout (adds `Workers & Physical` tab + per-row `AI Describe` & batch `Generate 5 Missing Descriptions` in `OStim Scenes`)
+- **ESL Plugin:** `CHIM_SharmatOStim.esp` (487 bytes, SHA-256: `35343BA13D810BF41E13A57B1E4272779A27EBF0E8ED919C06579903739E09DC`, unchanged from v0.1.0)
+  - Masters: `Skyrim.esm` (sole master)
+  - Flags: `0x00000200` (ESL), FormVersion: 44, HEDR: 1.70
+  - Records: 1 QUST (`0x01000800`), 0 WRLD/CELL/NAVM/LAND
+  - Verified with `tools/verify_esp_raw.py` (`RAW VERIFICATION PASSED`)
+- **Papyrus Scripts:** v1.1.0 (pinned Caprica `caprica-2024-06-14-patched`, 0 errors / 0 warnings, `verify_pex_bytecode.py v1.1.0` **PASSED**: `0` `CAST <array> None`, `0` `OActorUtil.CreateArray`, `32/32` ModEvents, `16/16` context event types / `17` `SendContextEvent` call sites, `0` `AIAgent*` code refs; adds CBPC zero-JContainers, DDI 21-keyword + gag mouth-busy, Acheron `OnActorDefeated` soft-hook, plus `OActorUtil.ToArray` solo-scene hardening)
+- **Omitted Intentionally:** `CHIM_API.pex`, `CHIM_API.psc`, `OSLArousedNative.pex`, `OSLArousedNative.psc`, `Acheron.pex`, `Acheron.psc`, `zadLibs.pex`, `zadLibs.psc` (compile-only stubs); no third-party scene prose or drug prompts bundled
+- **Status:** Offline-tested `v1.1.0` release ready for GitHub publish and live community playtesting

@@ -32,6 +32,10 @@ final class FertilityTracker
     /** @var array<string, mixed>|null */
     private ?array $memoryTragedy = null;
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * @param array<string, mixed> $event
      */
@@ -334,7 +338,7 @@ final class FertilityTracker
     public function recentTragedy(PluginContext $context): ?array
     {
         try {
-            $raw = $context->saveStore()->get(self::RECENT_TRAGEDY_KEY, null);
+            $raw = $this->saveGet($context, self::RECENT_TRAGEDY_KEY, null);
             return is_array($raw) ? $raw : null;
         } catch (Throwable) {
             return $this->memoryTragedy;
@@ -359,7 +363,7 @@ final class FertilityTracker
         $times[(string) $characterId] = $now;
         $this->memoryTurnTimes = $times;
         try {
-            $context->saveStore()->set(self::TURN_TIMESTAMPS_KEY, $times);
+            $this->saveSet($context, self::TURN_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -372,10 +376,10 @@ final class FertilityTracker
         $this->memoryTragedy = null;
         $this->memoryTrainingAgreed = [];
         try {
-            $context->saveStore()->set(self::ACTORS_KEY, []);
-            $context->saveStore()->set(self::TURN_TIMESTAMPS_KEY, []);
-            $context->saveStore()->set(self::RECENT_TRAGEDY_KEY, null);
-            $context->saveStore()->set(self::TRAINING_AGREED_KEY, []);
+            $this->saveSet($context, self::ACTORS_KEY, []);
+            $this->saveSet($context, self::TURN_TIMESTAMPS_KEY, []);
+            $this->saveSet($context, self::RECENT_TRAGEDY_KEY, null);
+            $this->saveSet($context, self::TRAINING_AGREED_KEY, []);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -401,7 +405,7 @@ final class FertilityTracker
         ];
         $this->memoryTrainingAgreed = $map;
         try {
-            $context->saveStore()->set(self::TRAINING_AGREED_KEY, $map);
+            $this->saveSet($context, self::TRAINING_AGREED_KEY, $map);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -433,7 +437,7 @@ final class FertilityTracker
     private function readTrainingAgreed(PluginContext $context): array
     {
         try {
-            $raw = $context->saveStore()->get(self::TRAINING_AGREED_KEY, []);
+            $raw = $this->saveGet($context, self::TRAINING_AGREED_KEY, []);
             if (is_array($raw)) {
                 $this->memoryTrainingAgreed = $raw;
                 return $raw;
@@ -528,7 +532,7 @@ final class FertilityTracker
     private function readActors(PluginContext $context): array
     {
         try {
-            $raw = $context->saveStore()->get(self::ACTORS_KEY, []);
+            $raw = $this->saveGet($context, self::ACTORS_KEY, []);
             return is_array($raw) ? $raw : [];
         } catch (Throwable) {
             return $this->memoryActors;
@@ -542,7 +546,7 @@ final class FertilityTracker
     {
         $this->memoryActors = $actors;
         try {
-            $context->saveStore()->set(self::ACTORS_KEY, $actors);
+            $this->saveSet($context, self::ACTORS_KEY, $actors);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -555,7 +559,7 @@ final class FertilityTracker
     {
         $this->memoryTragedy = $tragedy;
         try {
-            $context->saveStore()->set(self::RECENT_TRAGEDY_KEY, $tragedy);
+            $this->saveSet($context, self::RECENT_TRAGEDY_KEY, $tragedy);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -567,7 +571,7 @@ final class FertilityTracker
     private function readTurnTimes(PluginContext $context): array
     {
         try {
-            $raw = $context->saveStore()->get(self::TURN_TIMESTAMPS_KEY, []);
+            $raw = $this->saveGet($context, self::TURN_TIMESTAMPS_KEY, []);
             if (!is_array($raw)) {
                 return [];
             }
@@ -580,6 +584,22 @@ final class FertilityTracker
             return $out;
         } catch (Throwable) {
             return $this->memoryTurnTimes;
+        }
+    }
+
+    private function saveGet(PluginContext $context, string $key, mixed $default = null): mixed
+    {
+        return $this->cache !== null
+            ? $this->cache->saveGet($context, $key, $default)
+            : $context->saveStore()->get($key, $default);
+    }
+
+    private function saveSet(PluginContext $context, string $key, mixed $value): void
+    {
+        if ($this->cache !== null) {
+            $this->cache->saveSet($context, $key, $value);
+        } else {
+            $context->saveStore()->set($key, $value);
         }
     }
 }

@@ -324,6 +324,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       <button type="button" class="so-tab chim-btn" data-tab="history">History</button>
       <button type="button" class="so-tab chim-btn" data-tab="prompts">Prompts &amp; Tuning</button>
       <button type="button" class="so-tab chim-btn" data-tab="gates">Gates &amp; Rules</button>
+      <button type="button" class="so-tab chim-btn" data-tab="integrations">Workers &amp; Physical</button>
       <button type="button" class="so-tab chim-btn" data-tab="scenes">OStim Scenes</button>
     </nav>
     <div class="so-scale-seg" role="group" aria-label="UI display size">
@@ -336,7 +337,10 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   <div id="so-panel-scenes" class="so-panel">
     <div class="so-head">
       <span class="so-note" style="margin:0;">Import animation-pack JSON/CSV/ZIP scene bundles or edit individual descriptions.</span>
-      <a class="so-btn chim-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export Scenes JSON</a>
+      <div class="so-row">
+        <button type="button" class="so-btn so-btn-primary chim-btn" id="so-gen-batch-btn">Generate 5 Missing Descriptions</button>
+        <a class="so-btn chim-btn" href="<?= $apiUrl ?>?action=export" download="sharmat-ostim-scenes-export.json">Export Scenes JSON</a>
+      </div>
     </div>
     <div class="so-stats">
       <div class="so-stat"><div class="so-stat-val" id="so-stat-total">—</div><div class="so-stat-lbl">Total Scenes</div></div>
@@ -880,6 +884,49 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       </div>
     </div>
   </div>
+
+  <!-- ==================== TAB 8: WORKERS & PHYSICAL INTEGRATIONS (v1.1.0) ==================== -->
+  <div id="so-panel-integrations" class="so-panel">
+    <div class="so-card">
+      <div class="so-head" style="margin-bottom:10px;">
+        <h3 style="margin:0;">Background Workers (CHIM 4 Supervisor)</h3>
+        <button type="button" class="so-btn so-btn-sm chim-btn" id="wk-refresh-btn">Refresh</button>
+      </div>
+      <div class="so-note">Scheduled workers run in bounded batches when enabled in Plugin Settings. Use Wake to request an immediate supervisor pass or Run Batch (3) to execute right here.</div>
+      <div class="so-status" id="wk-status"></div>
+      <div id="wk-list" style="display:grid;gap:10px;margin-top:10px;">
+        <div style="color:var(--so-muted);">Open this tab to load worker status...</div>
+      </div>
+    </div>
+
+    <div class="so-card">
+      <div class="so-head" style="margin-bottom:10px;">
+        <h3 style="margin:0;">Physical Integrations (CBPC / Devious Devices / Acheron)</h3>
+        <div class="so-row">
+          <button type="button" class="so-btn so-btn-sm chim-btn" id="ph-refresh-btn">Refresh</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-ph-clear="contacts">Clear Contacts</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-ph-clear="defeats">Clear Defeats</button>
+          <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-ph-clear="all">Clear All</button>
+        </div>
+      </div>
+      <div class="so-status" id="ph-status"></div>
+      <div id="ph-toggles" class="so-row" style="gap:8px;margin-bottom:10px;"></div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+        <div>
+          <h4 style="margin:0 0 6px;">Active CBPC Contacts</h4>
+          <div id="ph-contacts" class="so-note" style="margin:0;">—</div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 6px;">Worn Devious Devices</h4>
+          <div id="ph-devices" class="so-note" style="margin:0;">—</div>
+        </div>
+        <div>
+          <h4 style="margin:0 0 6px;">Recent Acheron Defeats</h4>
+          <div id="ph-defeats" class="so-note" style="margin:0;">—</div>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -890,7 +937,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
   const SETTINGS_API = root.dataset.settingsApi || '';
   const state = {
     page: 1, pages: 1, perPage: 40, items: [],
-    scenesLoaded: false, fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, historyLoaded: false, genModelLoaded: false,
+    scenesLoaded: false, fertLoaded: false, profilesLoaded: false, skoomaLoaded: false, promptsLoaded: false, gatesLoaded: false, historyLoaded: false, integrationsLoaded: false, genModelLoaded: false,
     npcItems: [], promptCats: [], promptItems: [], activePromptCat: 'in_scene',
     tuningCats: [], tuningItems: [], coreSections: [], coreConnectors: {}, activeGateCat: 'core_settings',
     historyPage: 1, historyPages: 1,
@@ -996,6 +1043,8 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
         loadGatesStudio();
       } else if (target === 'history' && !state.historyLoaded) {
         loadHistory(1);
+      } else if (target === 'integrations' && !state.integrationsLoaded) {
+        loadIntegrations();
       }
     });
   });
@@ -1067,6 +1116,7 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
           <td>
             <div class="so-row" style="gap:6px;">
               <button type="button" class="so-btn so-btn-sm chim-btn" data-edit="${idx}">Edit</button>
+              <button type="button" class="so-btn so-btn-sm chim-btn" data-ai-desc="${esc(row.scene_id)}">AI Describe</button>
               <button type="button" class="so-btn so-btn-danger so-btn-sm chim-btn" data-del="${esc(row.scene_id)}">Delete</button>
             </div>
           </td>
@@ -1254,6 +1304,33 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
       $('so-form-heading').textContent = 'Editing: ' + row.scene_id;
       renderPreview();
       $('so-edit-desc').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    const aiBtn = e.target.closest('[data-ai-desc]');
+    if (aiBtn) {
+      const sid = aiBtn.dataset.aiDesc;
+      aiBtn.disabled = true;
+      aiBtn.textContent = '...';
+      try {
+        const res = await fetch(`${API}?action=scene_generate`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scene_id: sid, force: true }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          await loadList(state.page);
+          setStatus('so-form-status', `AI described ${sid}.`, 'ok');
+        } else {
+          setStatus('so-form-status', data.error || 'AI description failed.', 'err');
+        }
+      } catch (err) {
+        setStatus('so-form-status', String(err.message || err), 'err');
+      } finally {
+        aiBtn.disabled = false;
+        aiBtn.textContent = 'AI Describe';
+      }
       return;
     }
     const delBtn = e.target.closest('[data-del]');
@@ -2586,6 +2663,147 @@ $settingsApiUrl = htmlspecialchars(is_string($settingsApiRaw) ? $settingsApiRaw 
     const res = await fetch(`${API}?action=history_clear`, { method: 'POST', credentials: 'same-origin' });
     const data = await res.json();
     if (data.ok) { loadHistory(1); setStatus('hs-status', 'History log cleared.', 'ok'); }
+  });
+
+  // ---- Workers & Physical Integrations (v1.1.0) ----
+  const genBatchBtn = $('so-gen-batch-btn');
+  if (genBatchBtn) {
+    genBatchBtn.addEventListener('click', async () => {
+      genBatchBtn.disabled = true;
+      setStatus('so-form-status', 'Generating up to 5 missing scene descriptions...', '');
+      try {
+        const res = await fetch(`${API}?action=scene_generate`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ limit: 5 }),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          setStatus('so-form-status', `Generated ${data.done ?? 0}, failed ${data.failed ?? 0}, remaining ${data.remaining ?? 0}.`, 'ok');
+          await loadList(state.page);
+        } else {
+          setStatus('so-form-status', data.error || 'Batch generation failed.', 'err');
+        }
+      } catch (err) {
+        setStatus('so-form-status', String(err.message || err), 'err');
+      } finally {
+        genBatchBtn.disabled = false;
+      }
+    });
+  }
+
+  async function loadIntegrations() {
+    state.integrationsLoaded = true;
+    await Promise.all([loadWorkersStatus(), loadPhysicalState()]);
+  }
+
+  async function loadWorkersStatus() {
+    const res = await fetch(`${API}?action=workers_status`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok) {
+      setStatus('wk-status', data.error || 'Failed to load workers.', 'err');
+      return;
+    }
+    const list = Array.isArray(data.workers) ? data.workers : [];
+    $('wk-list').innerHTML = list.map((w) => `
+      <div class="so-row" style="justify-content:space-between;border:1px solid var(--so-border,#333);border-radius:8px;padding:10px 12px;">
+        <div>
+          <strong>${esc(w.name)}</strong>
+          <span class="so-badge ${w.enabled ? 'custom' : ''}" style="margin-left:6px;">${w.enabled ? 'enabled' : 'disabled'}</span>
+          <span class="so-badge" style="margin-left:6px;">pending: ${esc(w.pending_units ?? 0)}</span>
+          <div class="so-note" style="margin:4px 0 0;">${esc(w.description || '')}</div>
+        </div>
+        <div class="so-row" style="gap:6px;">
+          <button type="button" class="so-btn so-btn-sm chim-btn" data-wk-wake="${esc(w.name)}">Wake Worker</button>
+          <button type="button" class="so-btn so-btn-primary so-btn-sm chim-btn" data-wk-run="${esc(w.name)}">Run Small Batch (3)</button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  async function loadPhysicalState() {
+    const res = await fetch(`${API}?action=physical_state`, { credentials: 'same-origin' });
+    const data = await res.json();
+    if (!data.ok) {
+      setStatus('ph-status', data.error || 'Failed to load physical state.', 'err');
+      return;
+    }
+    const t = data.toggles || {};
+    $('ph-toggles').innerHTML = [
+      ['CBPC', t.cbpc_enabled],
+      ['CBPC Flatscreen', t.cbpc_flatscreen_allow],
+      ['Devious Devices', t.ddi_enabled],
+      ['Acheron', t.acheron_enabled],
+    ].map(([lbl, on]) => `<span class="so-badge ${on ? 'custom' : ''}">${esc(lbl)}: ${on ? 'on' : 'off'}</span>`).join('');
+
+    const contacts = Object.values(data.contacts || {});
+    $('ph-contacts').innerHTML = contacts.length
+      ? contacts.map((c) => `<div><strong>${esc(c.name || ('#' + c.character_id))}</strong>: ${esc(c.action)} on ${esc(c.zone)}${c.blocked_by ? ' (blocked: ' + esc(c.blocked_by) + ')' : ''}</div>`).join('')
+      : 'None active.';
+
+    const devices = Object.values(data.devices || {});
+    $('ph-devices').innerHTML = devices.length
+      ? devices.map((d) => `<div><strong>${esc(d.name || ('#' + d.character_id))}</strong>: ${esc((d.devices || []).join(', ') || 'none')}</div>`).join('')
+      : 'No worn devices tracked.';
+
+    const defeats = Object.values(data.defeats || {});
+    $('ph-defeats').innerHTML = defeats.length
+      ? defeats.map((d) => `<div><strong>${esc(d.name || ('#' + d.character_id))}</strong>${d.auto_bound ? ' (bound)' : ''}</div>`).join('')
+      : 'No active defeats.';
+  }
+
+  $('wk-refresh-btn').addEventListener('click', loadWorkersStatus);
+  $('ph-refresh-btn').addEventListener('click', loadPhysicalState);
+  $('wk-list').addEventListener('click', async (e) => {
+    const wakeBtn = e.target.closest('[data-wk-wake]');
+    if (wakeBtn) {
+      const name = wakeBtn.dataset.wkWake;
+      const res = await fetch(`${API}?action=worker_wake`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      const data = await res.json();
+      setStatus('wk-status', data.ok ? `Wake signal sent to ${name} (woken=${data.woken}).` : (data.error || 'Wake failed.'), data.ok ? 'ok' : 'err');
+      return;
+    }
+    const runBtn = e.target.closest('[data-wk-run]');
+    if (runBtn) {
+      const name = runBtn.dataset.wkRun;
+      runBtn.disabled = true;
+      setStatus('wk-status', `Running bounded batch (3) for ${name}...`, '');
+      try {
+        const res = await fetch(`${API}?action=worker_run`, {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, max_units: 3 }),
+        });
+        const data = await res.json();
+        if (data.ok && data.report) {
+          const r = data.report;
+          setStatus('wk-status', `${name}: status=${r.status}, done=${r.units_done ?? 0}, skipped=${r.units_skipped ?? 0}, failed=${r.units_failed ?? 0}, pending=${r.units_pending ?? 0}.`, 'ok');
+          await loadWorkersStatus();
+        } else {
+          setStatus('wk-status', data.error || 'Run failed.', 'err');
+        }
+      } finally {
+        runBtn.disabled = false;
+      }
+    }
+  });
+  document.querySelectorAll('[data-ph-clear]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const target = btn.dataset.phClear;
+      const res = await fetch(`${API}?action=physical_clear`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target }),
+      });
+      const data = await res.json();
+      setStatus('ph-status', data.ok ? `Cleared ${target}.` : (data.error || 'Clear failed.'), data.ok ? 'ok' : 'err');
+      await loadPhysicalState();
+    });
   });
 
   loadGenModelChoices();

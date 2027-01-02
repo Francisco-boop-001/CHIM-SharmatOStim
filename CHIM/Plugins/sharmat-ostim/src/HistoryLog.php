@@ -21,6 +21,10 @@ final class HistoryLog
     /** @var list<array<string, mixed>> */
     private array $memory = [];
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Appends one structured event entry to the ring buffer (newest first on read).
      *
@@ -180,7 +184,9 @@ final class HistoryLog
     private function readAll(PluginContext $context): array
     {
         try {
-            $raw = $context->saveStore()->get(self::STORE_KEY);
+            $raw = $this->cache !== null
+                ? $this->cache->saveGet($context, self::STORE_KEY)
+                : $context->saveStore()->get(self::STORE_KEY);
             if (is_array($raw)) {
                 $this->memory = array_values($raw);
                 return $this->memory;
@@ -198,7 +204,11 @@ final class HistoryLog
     {
         $this->memory = array_values($entries);
         try {
-            $context->saveStore()->set(self::STORE_KEY, $this->memory);
+            if ($this->cache !== null) {
+                $this->cache->saveSet($context, self::STORE_KEY, $this->memory);
+            } else {
+                $context->saveStore()->set(self::STORE_KEY, $this->memory);
+            }
         } catch (Throwable) {
             // Ignore when no active save is loaded.
         }

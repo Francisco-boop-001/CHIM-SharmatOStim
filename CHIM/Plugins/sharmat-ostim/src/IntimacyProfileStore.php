@@ -83,6 +83,10 @@ final class IntimacyProfileStore
     /** @var array{normal: list<string>, secret: list<string>}|null */
     private ?array $memoryTagBanks = null;
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -193,7 +197,9 @@ final class IntimacyProfileStore
             return null;
         }
         try {
-            $data = $context->npcData($characterId);
+            $data = $this->cache !== null
+                ? $this->cache->npcDataGet($context, $characterId)
+                : $context->npcData($characterId);
             $raw = $data[self::NPC_DATA_KEY] ?? null;
             if (is_array($raw)) {
                 return self::normalize($raw, (int) ($raw['updated_at'] ?? 0));
@@ -226,9 +232,15 @@ final class IntimacyProfileStore
         $this->memory[$characterId] = $normalized;
 
         try {
-            $all = $context->npcData($characterId);
+            $all = $this->cache !== null
+                ? $this->cache->npcDataGet($context, $characterId)
+                : $context->npcData($characterId);
             $all[self::NPC_DATA_KEY] = $normalized;
-            $context->setNpcData($characterId, $all);
+            if ($this->cache !== null) {
+                $this->cache->npcDataSet($context, $characterId, $all);
+            } else {
+                $context->setNpcData($characterId, $all);
+            }
         } catch (Throwable) {
             // Keep in-memory mirror when running outside live DB.
         }
@@ -244,10 +256,16 @@ final class IntimacyProfileStore
         $existed = $this->get($context, $characterId) !== null;
         unset($this->memory[$characterId]);
         try {
-            $all = $context->npcData($characterId);
+            $all = $this->cache !== null
+                ? $this->cache->npcDataGet($context, $characterId)
+                : $context->npcData($characterId);
             if (array_key_exists(self::NPC_DATA_KEY, $all)) {
                 unset($all[self::NPC_DATA_KEY]);
-                $context->setNpcData($characterId, $all);
+                if ($this->cache !== null) {
+                    $this->cache->npcDataSet($context, $characterId, $all);
+                } else {
+                    $context->setNpcData($characterId, $all);
+                }
                 return true;
             }
         } catch (Throwable) {
@@ -262,7 +280,9 @@ final class IntimacyProfileStore
     public function getTagBanks(PluginContext $context): array
     {
         try {
-            $saved = $context->globalStore()->get(self::TAG_BANKS_KEY, null);
+            $saved = $this->cache !== null
+                ? $this->cache->globalGet($context, self::TAG_BANKS_KEY, null)
+                : $context->globalStore()->get(self::TAG_BANKS_KEY, null);
             if (is_array($saved)) {
                 return [
                     'normal' => self::cleanTagList($saved['normal'] ?? self::DEFAULT_TAG_BANKS['normal'], 64, true),
@@ -287,7 +307,11 @@ final class IntimacyProfileStore
         ];
         $this->memoryTagBanks = $clean;
         try {
-            $context->globalStore()->set(self::TAG_BANKS_KEY, $clean);
+            if ($this->cache !== null) {
+                $this->cache->globalSet($context, self::TAG_BANKS_KEY, $clean);
+            } else {
+                $context->globalStore()->set(self::TAG_BANKS_KEY, $clean);
+            }
         } catch (Throwable) {
             // Ignore outside live DB.
         }

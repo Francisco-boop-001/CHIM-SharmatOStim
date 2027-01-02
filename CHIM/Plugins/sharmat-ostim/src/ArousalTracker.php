@@ -25,6 +25,10 @@ final class ArousalTracker
     /** @var array<string, array<string, mixed>> */
     private array $memory = [];
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Reads the current (decayed) arousal and undressed state for one actor.
      *
@@ -265,7 +269,11 @@ final class ArousalTracker
     {
         $this->memory = [];
         try {
-            $context->saveStore()->set(self::STORE_KEY, []);
+            if ($this->cache !== null) {
+                $this->cache->saveSet($context, self::STORE_KEY, []);
+            } else {
+                $context->saveStore()->set(self::STORE_KEY, []);
+            }
         } catch (Throwable) {
             // No active save yet.
         }
@@ -376,7 +384,9 @@ final class ArousalTracker
     private function readAll(PluginContext $context): array
     {
         try {
-            $stored = $context->saveStore()->get(self::STORE_KEY);
+            $stored = $this->cache !== null
+                ? $this->cache->saveGet($context, self::STORE_KEY)
+                : $context->saveStore()->get(self::STORE_KEY);
             if (is_array($stored)) {
                 $this->memory = $stored;
                 return $stored;
@@ -394,7 +404,11 @@ final class ArousalTracker
     {
         $this->memory = $all;
         try {
-            $context->saveStore()->set(self::STORE_KEY, $all);
+            if ($this->cache !== null) {
+                $this->cache->saveSet($context, self::STORE_KEY, $all);
+            } else {
+                $context->saveStore()->set(self::STORE_KEY, $all);
+            }
         } catch (Throwable) {
             // Ignore when no active save is loaded.
         }

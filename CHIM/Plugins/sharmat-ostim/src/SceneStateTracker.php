@@ -36,6 +36,10 @@ final class SceneStateTracker
     /** @var array<string, int> Fallback in-memory scene-change turn timestamps when no save is loaded in tests. */
     private array $memorySceneTurnTimes = [];
 
+    public function __construct(private readonly ?RequestCache $cache = null)
+    {
+    }
+
     /**
      * Records or refreshes an active OStim thread when scene_started arrives.
      *
@@ -150,11 +154,11 @@ final class SceneStateTracker
         $this->memoryMidBeatTimes = [];
         $this->memorySceneEndTimes = [];
         try {
-            $context->saveStore()->set(self::ACTIVE_SCENES_KEY, []);
-            $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, []);
-            $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, []);
-            $context->saveStore()->set(self::MID_BEAT_TIMESTAMPS_KEY, []);
-            $context->saveStore()->set(self::SCENE_END_TIMESTAMPS_KEY, []);
+            $this->saveSet($context, self::ACTIVE_SCENES_KEY, []);
+            $this->saveSet($context, self::ORGASM_TIMESTAMPS_KEY, []);
+            $this->saveSet($context, self::SCENE_TURN_TIMESTAMPS_KEY, []);
+            $this->saveSet($context, self::MID_BEAT_TIMESTAMPS_KEY, []);
+            $this->saveSet($context, self::SCENE_END_TIMESTAMPS_KEY, []);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -204,7 +208,7 @@ final class SceneStateTracker
         $now = $nowUnix > 0 ? $nowUnix : time();
         $times = $this->memoryMidBeatTimes;
         try {
-            $stored = $context->saveStore()->get(self::MID_BEAT_TIMESTAMPS_KEY);
+            $stored = $this->saveGet($context, self::MID_BEAT_TIMESTAMPS_KEY);
             if (is_array($stored)) {
                 $times = $stored;
             }
@@ -220,7 +224,7 @@ final class SceneStateTracker
         $now = $nowUnix > 0 ? $nowUnix : time();
         $times = $this->memoryMidBeatTimes;
         try {
-            $stored = $context->saveStore()->get(self::MID_BEAT_TIMESTAMPS_KEY);
+            $stored = $this->saveGet($context, self::MID_BEAT_TIMESTAMPS_KEY);
             if (is_array($stored)) {
                 $times = $stored;
             }
@@ -230,7 +234,7 @@ final class SceneStateTracker
         $times[(string) $characterId] = $now;
         $this->memoryMidBeatTimes = $times;
         try {
-            $context->saveStore()->set(self::MID_BEAT_TIMESTAMPS_KEY, $times);
+            $this->saveSet($context, self::MID_BEAT_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // ignore
         }
@@ -520,7 +524,7 @@ final class SceneStateTracker
     private function readScenes(PluginContext $context): array
     {
         try {
-            $value = $context->saveStore()->get(self::ACTIVE_SCENES_KEY, []);
+            $value = $this->saveGet($context, self::ACTIVE_SCENES_KEY, []);
             return is_array($value) ? $value : [];
         } catch (Throwable) {
             return $this->memoryScenes;
@@ -534,7 +538,7 @@ final class SceneStateTracker
     {
         $this->memoryScenes = $scenes;
         try {
-            $context->saveStore()->set(self::ACTIVE_SCENES_KEY, $scenes);
+            $this->saveSet($context, self::ACTIVE_SCENES_KEY, $scenes);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -546,7 +550,7 @@ final class SceneStateTracker
     private function readOrgasmTimes(PluginContext $context): array
     {
         try {
-            $value = $context->saveStore()->get(self::ORGASM_TIMESTAMPS_KEY, []);
+            $value = $this->saveGet($context, self::ORGASM_TIMESTAMPS_KEY, []);
             if (!is_array($value)) {
                 return [];
             }
@@ -569,7 +573,7 @@ final class SceneStateTracker
     {
         $this->memoryOrgasmTimes = $times;
         try {
-            $context->saveStore()->set(self::ORGASM_TIMESTAMPS_KEY, $times);
+            $this->saveSet($context, self::ORGASM_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -581,7 +585,7 @@ final class SceneStateTracker
     private function readSceneTurnTimes(PluginContext $context): array
     {
         try {
-            $value = $context->saveStore()->get(self::SCENE_TURN_TIMESTAMPS_KEY, []);
+            $value = $this->saveGet($context, self::SCENE_TURN_TIMESTAMPS_KEY, []);
             if (!is_array($value)) {
                 return [];
             }
@@ -604,7 +608,7 @@ final class SceneStateTracker
     {
         $this->memorySceneTurnTimes = $times;
         try {
-            $context->saveStore()->set(self::SCENE_TURN_TIMESTAMPS_KEY, $times);
+            $this->saveSet($context, self::SCENE_TURN_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // No active save yet.
         }
@@ -616,7 +620,7 @@ final class SceneStateTracker
     private function readSceneEndTimes(PluginContext $context): array
     {
         try {
-            $value = $context->saveStore()->get(self::SCENE_END_TIMESTAMPS_KEY, []);
+            $value = $this->saveGet($context, self::SCENE_END_TIMESTAMPS_KEY, []);
             if (!is_array($value)) {
                 return [];
             }
@@ -639,9 +643,25 @@ final class SceneStateTracker
     {
         $this->memorySceneEndTimes = $times;
         try {
-            $context->saveStore()->set(self::SCENE_END_TIMESTAMPS_KEY, $times);
+            $this->saveSet($context, self::SCENE_END_TIMESTAMPS_KEY, $times);
         } catch (Throwable) {
             // No active save yet.
+        }
+    }
+
+    private function saveGet(PluginContext $context, string $key, mixed $default = null): mixed
+    {
+        return $this->cache !== null
+            ? $this->cache->saveGet($context, $key, $default)
+            : $context->saveStore()->get($key, $default);
+    }
+
+    private function saveSet(PluginContext $context, string $key, mixed $value): void
+    {
+        if ($this->cache !== null) {
+            $this->cache->saveSet($context, $key, $value);
+        } else {
+            $context->saveStore()->set($key, $value);
         }
     }
 }
